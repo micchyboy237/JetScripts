@@ -42,7 +42,7 @@ def main_run_ngram_examples(texts, output_dir):
 
     save_file(texts, f"{output_dir}/0_texts.json")
 
-    texts = preprocess_texts(texts)
+    texts = preprocess_texts(texts, includes_pos=["PROPN", "NOUN"])
     save_file(texts, f"{output_dir}/1_preprocessed_texts.json")
 
     # Existing function calls
