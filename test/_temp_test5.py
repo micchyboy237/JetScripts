@@ -1,7 +1,8 @@
 """
 CrewAI with Local llama.cpp: Smart RAG + Web Search/Extraction
 Uses your jet.adapters.llama_cpp.config module
-Replaces SerperDevTool and ScrapeWebsiteTool with custom Jet-based tools
+Replaces SerperDevTool with custom JetSearxngTool
+Uses standard ScrapeWebsiteTool for scraping
 """
 
 import re
@@ -26,27 +27,14 @@ for path in crewai_paths:
     else:
         print(f"⚠️  Warning: Local CrewAI path not found: {path}")
 
-from crewai import LLM, Agent, Crew, Memory, Process, Task
+from crewai import Agent, Crew, Memory, Process, Task
 from crewai.tools import BaseTool
-from crewai_tools import FileWriterTool
+from crewai_tools import FileWriterTool, ScrapeWebsiteTool
+from jet.adapters.crewai.factory import create_llm
 from jet.adapters.llama_cpp import config
 
 # Import jet modules for custom tools
-try:
-    from jet.search.searxng import search_searxng
-
-    SEARXNG_AVAILABLE = True
-except ImportError:
-    SEARXNG_AVAILABLE = False
-    print("⚠️  Warning: jet.search.searxng not available")
-
-try:
-    from jet.scrapers.browser.playwright_helpers import scrape_sync
-
-    PLAYWRIGHT_AVAILABLE = True
-except ImportError:
-    PLAYWRIGHT_AVAILABLE = False
-    print("⚠️  Warning: jet.scrapers.browser.playwright_helpers not available")
+from jet.search.searxng import search_searxng
 
 
 class JetSearxngTool(BaseTool):
@@ -85,9 +73,6 @@ class JetSearxngTool(BaseTool):
 
     def _run(self, search_query: str, **kwargs: Any) -> str:
         """Execute search using SearXNG"""
-        if not SEARXNG_AVAILABLE:
-            return "Error: SearXNG module not available. Please install jet Python modules."
-
         # Override defaults with kwargs if provided
         count = kwargs.get("count", self.count)
         min_score = kwargs.get("min_score", self.min_score)
@@ -100,134 +85,45 @@ class JetSearxngTool(BaseTool):
         max_retries = kwargs.get("max_retries", self.max_retries)
         query_url = kwargs.get("query_url", self.query_url)
 
-        try:
-            results = search_searxng(
-                query=search_query,
-                query_url=query_url,
-                count=count,
-                min_score=min_score,
-                engines=engines,
-                include_sites=include_sites,
-                exclude_sites=exclude_sites,
-                language=language,
-                categories=categories,
-                use_cache=use_cache,
-                max_retries=max_retries,
-            )
-
-            if not results:
-                return f"No search results found for: {search_query}"
-
-            # Format results for LLM consumption
-            formatted_results = []
-            for i, result in enumerate(results, 1):
-                title = result.get("title", "No title")
-                url = result.get("url", "No URL")
-                content = result.get("content", "")[:300]  # Limit snippet length
-                score = result.get("score", 0)
-                engine = result.get("engine", "unknown")
-
-                formatted_results.append(
-                    f"[{i}] {title}\n"
-                    f"   URL: {url}\n"
-                    f"   Source: {engine}\n"
-                    f"   Relevance Score: {score:.2f}\n"
-                    f"   Snippet: {content}\n"
-                )
-
-            output = f"Search Results for: '{search_query}'\n"
-            output += f"Total Results: {len(results)}\n\n"
-            output += "\n".join(formatted_results)
-
-            return output
-
-        except Exception as e:
-            return f"Error performing search: {str(e)}"
-
-
-class JetPlaywrightScrapeTool(BaseTool):
-    """Custom web scraping tool using Playwright via jet.scrapers.browser.playwright_helpers"""
-
-    name: str = "Scrape website content with Playwright"
-    description: str = (
-        "A tool that can be used to scrape website content using Playwright browser. "
-        "Handles JavaScript rendering, Cloudflare challenges, and dynamic content. "
-        "Returns cleaned HTML content from the webpage."
-    )
-
-    headless: bool = Field(default=True, description="Run browser in headless mode")
-    wait_for_js: bool = Field(default=True, description="Wait for JavaScript to render")
-    timeout: int = Field(default=10000, description="Page load timeout in milliseconds")
-    max_retries: int = Field(default=1, description="Maximum retry attempts")
-    auto_solve_cloudflare: bool = Field(
-        default=False, description="Auto-solve Cloudflare challenges"
-    )
-    scroll_strategy: str = Field(
-        default="until_stable",
-        description="Scroll strategy: 'none', 'once', or 'until_stable'",
-    )
-
-    def _run(self, website_url: str, **kwargs: Any) -> str:
-        """Scrape website content using Playwright"""
-        if not PLAYWRIGHT_AVAILABLE:
-            return "Error: Playwright scraper module not available. Please install jet Python modules."
-
-        # Override defaults with kwargs if provided
-        headless = kwargs.get("headless", self.headless)
-        wait_for_js = kwargs.get("wait_for_js", self.wait_for_js)
-        timeout = kwargs.get("timeout", self.timeout)
-        max_retries = kwargs.get("max_retries", self.max_retries)
-        auto_solve_cloudflare = kwargs.get(
-            "auto_solve_cloudflare", self.auto_solve_cloudflare
+        results = search_searxng(
+            query=search_query,
+            query_url=query_url,
+            count=count,
+            min_score=min_score,
+            engines=engines,
+            include_sites=include_sites,
+            exclude_sites=exclude_sites,
+            language=language,
+            categories=categories,
+            use_cache=use_cache,
+            max_retries=max_retries,
         )
-        scroll_strategy = kwargs.get("scroll_strategy", self.scroll_strategy)
 
-        try:
-            # Use jet's scrape_sync function
-            result = scrape_sync(
-                url=website_url,
-                wait_for_css=None,  # Can be customized if needed
-                headless=headless,
-                use_cache=False,  # Don't use cache for fresh content
+        if not results:
+            return f"No search results found for: {search_query}"
+
+        # Format results for LLM consumption
+        formatted_results = []
+        for i, result in enumerate(results, 1):
+            title = result.get("title", "No title")
+            url = result.get("url", "No URL")
+            content = result.get("content", "")[:300]  # Limit snippet length
+            score = result.get("score", 0)
+            engine = result.get("engine", "unknown")
+
+            formatted_results.append(
+                f"[{i}] {title}\n"
+                f"   URL: {url}\n"
+                f"   Source: {engine}\n"
+                f"   Relevance Score: {score:.2f}\n"
+                f"   Snippet: {content}\n"
             )
 
-            if not result or not result.get("html"):
-                return f"Failed to scrape content from: {website_url}"
+        output = f"Search Results for: '{search_query}'\n"
+        output += f"Total Results: {len(results)}\n\n"
+        output += "\n".join(formatted_results)
 
-            html_content = result["html"]
-
-            # Extract text content from HTML (simple approach)
-            # For better extraction, you could integrate BeautifulSoup here
-            from bs4 import BeautifulSoup
-
-            soup = BeautifulSoup(html_content, "html.parser")
-
-            # Remove script and style elements
-            for script in soup(["script", "style", "nav", "footer", "header"]):
-                script.decompose()
-
-            # Get text content
-            text = soup.get_text(separator="\n", strip=True)
-
-            # Clean up whitespace
-            lines = [line.strip() for line in text.splitlines() if line.strip()]
-            cleaned_text = "\n".join(lines)
-
-            # Limit output length to avoid token overflow
-            max_length = 8000
-            if len(cleaned_text) > max_length:
-                cleaned_text = cleaned_text[:max_length] + "\n\n[Content truncated...]"
-
-            output = f"Scraped Content from: {website_url}\n\n"
-            output += cleaned_text
-
-            return output
-
-        except ImportError:
-            # Fallback if BeautifulSoup is not available
-            return f"Error: BeautifulSoup required for text extraction. Install with: pip install beautifulsoup4"
-        except Exception as e:
-            return f"Error scraping website: {str(e)}"
+        return output
 
 
 class LocalEmbeddingTool(BaseTool):
@@ -266,20 +162,18 @@ class LocalEmbeddingTool(BaseTool):
             "input": prefixed_text,
             "encoding_format": "float",
         }
-        try:
-            response = requests.post(
-                f"{self._embed_url}/embeddings", json=payload, timeout=30
-            )
-            response.raise_for_status()
-            result = response.json()
-            if "data" in result and len(result["data"]) > 0:
-                return result["data"][0]["embedding"]
-            elif "embedding" in result:
-                return result["embedding"]
-            else:
-                raise ValueError(f"Unexpected embedding response format: {result}")
-        except Exception as e:
-            raise RuntimeError(f"Failed to generate embedding: {str(e)}")
+
+        response = requests.post(
+            f"{self._embed_url}/embeddings", json=payload, timeout=30
+        )
+        response.raise_for_status()
+        result = response.json()
+        if "data" in result and len(result["data"]) > 0:
+            return result["data"][0]["embedding"]
+        elif "embedding" in result:
+            return result["embedding"]
+        else:
+            raise ValueError(f"Unexpected embedding response format: {result}")
 
     def embed_documents(self, documents: List[str]) -> List[List[float]]:
         """Embed multiple documents"""
@@ -328,25 +222,20 @@ class LocalRerankerTool(BaseTool):
             "documents": texts,
             "top_n": top_k,
         }
-        try:
-            response = requests.post(
-                f"{self._rerank_url}/rerank", json=payload, timeout=30
-            )
-            response.raise_for_status()
-            result = response.json()
-            reranked_docs = []
-            for item in result.get("results", []):
-                idx = item.get("index", item.get("document_index"))
-                score = item.get("relevance_score", item.get("score"))
-                if idx is not None and idx < len(documents):
-                    doc_copy = documents[idx].copy()
-                    doc_copy["rerank_score"] = score
-                    reranked_docs.append(doc_copy)
-            reranked_docs.sort(key=lambda x: x.get("rerank_score", 0), reverse=True)
-            return reranked_docs
-        except Exception as e:
-            print(f"Warning: Reranking failed ({str(e)}), returning original order")
-            return documents[:top_k]
+
+        response = requests.post(f"{self._rerank_url}/rerank", json=payload, timeout=30)
+        response.raise_for_status()
+        result = response.json()
+        reranked_docs = []
+        for item in result.get("results", []):
+            idx = item.get("index", item.get("document_index"))
+            score = item.get("relevance_score", item.get("score"))
+            if idx is not None and idx < len(documents):
+                doc_copy = documents[idx].copy()
+                doc_copy["rerank_score"] = score
+                reranked_docs.append(doc_copy)
+        reranked_docs.sort(key=lambda x: x.get("rerank_score", 0), reverse=True)
+        return reranked_docs
 
 
 class SmartRAGTool(BaseTool):
@@ -411,29 +300,6 @@ class SmartRAGTool(BaseTool):
         return "\n".join(context_parts)
 
 
-def create_local_llm() -> LLM:
-    """Create LLM instance pointing to local llama.cpp server"""
-    llm_url = (
-        config.LLM_BASE_URL or f"{config.LLM_BASE_HOST}/v1"
-        if config.LLM_BASE_HOST
-        else None
-    )
-    if not llm_url:
-        raise ValueError(
-            "LLM URL not configured. Set LLAMA_CPP_LLM_URL or LLAMA_CPP_LLM_HOST environment variable"
-        )
-    llm = LLM(
-        model=config.LLM_MODEL,
-        custom_openai=True,
-        base_url=llm_url,
-        api_key="not-needed",
-        temperature=0.7,
-        max_tokens=4096,
-    )
-    print(f"✓ LLM configured: {config.LLM_MODEL} at {llm_url}")
-    return llm
-
-
 def initialize_memory(storage_path: str) -> Memory:
     """
     Initialize CrewAI Memory with proper error handling for LanceDB.
@@ -471,20 +337,13 @@ def initialize_memory(storage_path: str) -> Memory:
         raise ValueError(
             "Embedding base URL not configured. Set LLAMA_CPP_EMBED_URL or LLAMA_CPP_EMBED_HOST"
         )
-    try:
-        memory = Memory(
-            storage_path=str(memory_path),
-            embedder=embedder_config,
-        )
-        print("✓ Memory initialized successfully")
-        return memory
-    except Exception as e:
-        print(f"❌ Failed to initialize Memory: {e}")
-        print("\n💡 Troubleshooting tips:")
-        print("   1. Ensure llama.cpp embedding server is running")
-        print("   2. Check that EMBED_MODEL matches your loaded model")
-        print("   3. Verify network connectivity to embedding endpoint")
-        raise
+
+    memory = Memory(
+        storage_path=str(memory_path),
+        embedder=embedder_config,
+    )
+    print("✓ Memory initialized successfully")
+    return memory
 
 
 def create_safe_filename(topic: str) -> str:
@@ -517,81 +376,48 @@ def main():
     print(f"  Rerank Model: {config.RERANK_MODEL}")
     print(f"  Rerank URL: {config.RERANK_BASE_URL or config.RERANK_BASE_HOST}")
     print("\n⚙️  Step 1: Initializing local LLM...")
-    try:
-        local_llm = create_local_llm()
-    except Exception as e:
-        print(f"❌ Failed to initialize LLM: {e}")
-        print("\n💡 Tip: Ensure llama.cpp server is running with --api-key flag")
-        print("   Example: ./server -m models/qwen3.5.gguf --port 8080 --host 0.0.0.0")
-        return
+
+    local_llm = create_llm()
 
     print("\n🛠️  Step 2: Initializing tools...")
 
-    # Use custom Jet-based tools instead of SerperDevTool and ScrapeWebsiteTool
-    try:
-        searxng_search = JetSearxngTool()
-        print("  ✓ JetSearxngTool initialized")
-    except Exception as e:
-        print(f"  ⚠️  JetSearxngTool initialization failed: {e}")
-        searxng_search = None
+    # Use custom JetSearxngTool and standard ScrapeWebsiteTool
+    searxng_search = JetSearxngTool()
+    print("  ✓ JetSearxngTool initialized")
 
-    try:
-        playwright_scrape = JetPlaywrightScrapeTool()
-        print("  ✓ JetPlaywrightScrapeTool initialized")
-    except Exception as e:
-        print(f"  ⚠️  JetPlaywrightScrapeTool initialization failed: {e}")
-        playwright_scrape = None
+    scrape_website = ScrapeWebsiteTool()
+    print("  ✓ ScrapeWebsiteTool initialized")
 
     file_writer = FileWriterTool()
 
-    try:
-        embedding_tool = LocalEmbeddingTool()
-        reranker_tool = LocalRerankerTool()
-        smart_rag = SmartRAGTool(
-            embedding_tool=embedding_tool, reranker_tool=reranker_tool
-        )
-        print("  ✓ Local Embedding Tool initialized")
-        print("  ✓ Local Reranker Tool initialized")
-        print("  ✓ Smart RAG Tool initialized (Empty Knowledge Base)")
-    except Exception as e:
-        print(f"  ⚠️  RAG tools initialization failed: {e}")
-        print("  Continuing without RAG (web search only)...")
-        smart_rag = None
+    embedding_tool = LocalEmbeddingTool()
+    reranker_tool = LocalRerankerTool()
+    smart_rag = SmartRAGTool(embedding_tool=embedding_tool, reranker_tool=reranker_tool)
+    print("  ✓ Local Embedding Tool initialized")
+    print("  ✓ Local Reranker Tool initialized")
+    print("  ✓ Smart RAG Tool initialized (Empty Knowledge Base)")
 
     print("\n🤖 Step 3: Creating agents with local LLM...")
-
-    # Build tools list for researcher
-    researcher_tools = []
-    if searxng_search:
-        researcher_tools.append(searxng_search)
-    if playwright_scrape:
-        researcher_tools.append(playwright_scrape)
-
-    if not researcher_tools:
-        print("  ⚠️  No search/scrape tools available!")
-        return
 
     researcher = Agent(
         role="Web Research Specialist",
         goal="Find accurate and current information from the web",
         backstory="Expert researcher skilled at finding authoritative sources online",
         llm=local_llm,
-        tools=researcher_tools,
+        tools=[searxng_search, scrape_website],
         verbose=True,
         allow_delegation=False,
     )
 
-    rag_analyst = None
-    if smart_rag:
-        rag_analyst = Agent(
-            role="Knowledge Base Analyst",
-            goal="Answer questions using internal knowledge base with semantic search",
-            backstory="Specialist in retrieving and synthesizing information from structured knowledge",
-            llm=local_llm,
-            tools=[smart_rag],
-            verbose=True,
-            allow_delegation=False,
-        )
+    rag_analyst = Agent(
+        role="Knowledge Base Analyst",
+        goal="Answer questions using internal knowledge base with semantic search",
+        backstory="Specialist in retrieving and synthesizing information from structured knowledge",
+        llm=local_llm,
+        tools=[smart_rag],
+        verbose=True,
+        allow_delegation=False,
+    )
 
     synthesizer = Agent(
         role="Information Synthesizer",
@@ -603,7 +429,7 @@ def main():
         allow_delegation=True,
     )
 
-    agent_count = 3 if rag_analyst else 2
+    agent_count = 3
     print(f"  ✓ Created {agent_count} agents")
 
     print("\n📝 Step 4: Defining tasks...")
@@ -612,7 +438,7 @@ def main():
         Research the topic: "{topic}"
         Steps:
         1. Use JetSearxngTool to find 5-7 recent articles
-        2. Use JetPlaywrightScrapeTool to extract key information from top 3 sources
+        2. Use ScrapeWebsiteTool to extract key information from top 3 sources
         3. Identify main arguments, facts, and expert opinions
         Focus on: accuracy, recency, and source credibility
         """,
@@ -623,26 +449,22 @@ def main():
         agent=researcher,
     )
 
-    tasks = [web_research_task]
-
-    if rag_analyst:
-        rag_task = Task(
-            description="""
-            Search the knowledge base for information about: "{topic}"
-            Use the Smart RAG Tool to find relevant documents.
-            If the knowledge base is empty, report that no internal data is available.
-            """,
-            expected_output="Summary of relevant internal knowledge OR confirmation that KB is empty",
-            agent=rag_analyst,
-        )
-        tasks.insert(1, rag_task)
+    rag_task = Task(
+        description="""
+        Search the knowledge base for information about: "{topic}"
+        Use the Smart RAG Tool to find relevant documents.
+        If the knowledge base is empty, report that no internal data is available.
+        """,
+        expected_output="Summary of relevant internal knowledge OR confirmation that KB is empty",
+        agent=rag_analyst,
+    )
 
     synthesis_task = Task(
         description="""
         Synthesize all gathered information into a final report.
         Sources to consider:
         - Web research findings: {web_results}
-        {rag_context}
+        - RAG Context: {rag_context}
         Requirements:
         1. Merge insights from all sources
         2. Resolve contradictions with evidence
@@ -659,31 +481,24 @@ def main():
         - Bibliography
         - Confirmation of file saved at: {safe_filename}""",
         agent=synthesizer,
-        context=tasks[:-1],
+        context=[web_research_task, rag_task],
     )
-    tasks.append(synthesis_task)
+
+    tasks = [web_research_task, rag_task, synthesis_task]
 
     print("\n🚀 Step 5: Executing research crew...")
     memory_path = "./my_crew_memory"
-    try:
-        memory = initialize_memory(memory_path)
-    except Exception as e:
-        print(f"\n❌ Critical: Cannot initialize Memory system: {e}")
-        print("   Proceeding WITHOUT memory (short-term context only)")
-        memory = None
+    memory = initialize_memory(memory_path)
 
-    agents_list = [researcher, synthesizer]
-    if rag_analyst:
-        agents_list.insert(1, rag_analyst)
+    agents_list = [researcher, rag_analyst, synthesizer]
 
     crew_kwargs = {
         "agents": agents_list,
         "tasks": tasks,
         "process": Process.sequential,
         "verbose": True,
+        "memory": memory,
     }
-    if memory:
-        crew_kwargs["memory"] = memory
 
     crew = Crew(**crew_kwargs)
 
@@ -697,26 +512,18 @@ def main():
     print(f"RESEARCHING: {topic.upper()}")
     print(f"{'=' * 70}\n")
 
-    try:
-        result = crew.kickoff(
-            inputs={
-                "topic": topic,
-                "safe_filename": safe_filename,
-                "web_results": "",
-                "rag_context": "- RAG search: No internal knowledge available (KB Empty)\n"
-                if not smart_rag or not smart_rag._documents
-                else "",
-            }
-        )
-        print("\n" + "=" * 70)
-        print("✅ RESEARCH COMPLETE!")
-        print("=" * 70)
-        print(f"\n{result.raw}")
-    except Exception as e:
-        print(f"\n❌ Error: {str(e)}")
-        import traceback
-
-        traceback.print_exc()
+    result = crew.kickoff(
+        inputs={
+            "topic": topic,
+            "safe_filename": safe_filename,
+            "web_results": "",
+            "rag_context": "- RAG search: No internal knowledge available (KB Empty)\n",
+        }
+    )
+    print("\n" + "=" * 70)
+    print("✅ RESEARCH COMPLETE!")
+    print("=" * 70)
+    print(f"\n{result.raw}")
 
 
 if __name__ == "__main__":
