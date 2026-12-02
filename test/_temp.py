@@ -22,20 +22,12 @@ class RobustTopicModeler:
     ):
         """
         Initializes the Robust Topic Modeler using Llama.cpp embeddings.
-
-        Args:
-            n_topics (int): Target number of final topics after reclustering.
-            encoder_model (str): Model ID for the Llama.cpp embedding server.
-            reduction_method (str): Method for hierarchical linkage ('average', 'ward', 'smallest').
-            min_topic_size (int): Minimum size for initial clusters to avoid noise.
-            feature_importance (str): Method for estimating term importances.
         """
         self.n_topics = n_topics
         self.reduction_method = reduction_method
         self.min_topic_size = min_topic_size
         self.feature_importance = feature_importance
 
-        # Initialize Llama.cpp Encoder
         logger.info(f"Initializing LlamaCppEncoder with model: {encoder_model}")
         self.encoder = LlamaCppEncoder(model=encoder_model)
 
@@ -45,12 +37,8 @@ class RobustTopicModeler:
     def fit(self, corpus):
         """
         Fits the model with robust reclustering.
-
-        Args:
-            corpus (list[str]): List of document strings.
         """
         logger.info(f"Encoding {len(corpus)} documents using Llama.cpp...")
-        # LlamaCppEncoder.encode returns a numpy array
         self.embeddings = self.encoder.encode(corpus)
 
         logger.info(
@@ -58,51 +46,57 @@ class RobustTopicModeler:
         )
 
         # Define a vectorizer that keeps all terms (min_df=1) to prevent pruning errors
-        # on smaller or specific corpora.
         vectorizer = CountVectorizer(min_df=1, max_df=1.0, stop_words="english")
 
-        # Initialize model with reduction parameters for robust reclustering
+        # Use UMAP for better global structure preservation (requires pip install umap-learn)
+        try:
+            from umap import UMAP
+
+            dim_red = UMAP(n_components=5, metric="cosine", random_state=42)
+            logger.info("Using UMAP for dimensionality reduction.")
+        except ImportError:
+            from sklearn.manifold import TSNE
+
+            dim_red = TSNE(n_components=2, metric="cosine", random_state=42)
+            logger.info("UMAP not found, falling back to TSNE.")
+
         from sklearn.cluster import HDBSCAN
 
         self.model = ClusteringTopicModel(
-            encoder=self.encoder,  # Pass the encoder instance
-            vectorizer=vectorizer,  # Pass the custom vectorizer
+            encoder=self.encoder,
+            vectorizer=vectorizer,
+            dimensionality_reduction=dim_red,
             n_reduce_to=self.n_topics,
             reduction_method=self.reduction_method,
             reduction_distance_metric="cosine",
             feature_importance=self.feature_importance,
-            # Explicitly pass HDBSCAN to control initial clustering behavior
             clustering=HDBSCAN(
                 min_cluster_size=self.min_topic_size, metric="euclidean"
             ),
         )
 
         logger.info("Fitting model and performing hierarchical reduction...")
-        # Pass pre-computed embeddings to skip re-encoding inside the model
         self.model.fit(corpus, embeddings=self.embeddings)
 
         logger.info("Reclustering complete.")
         return self
 
     def get_topics(self):
-        """Returns the final topics and their hierarchy."""
         if not self.model:
             raise Exception("Model not fitted yet.")
         return self.model.hierarchy
 
     def print_summary(self):
-        """Prints a summary of the top-level topics."""
         if not self.model:
             raise Exception("Model not fitted yet.")
 
-        # Cut the hierarchy to the top level for a clean summary
         top_level = self.model.hierarchy.cut(1)
         print("\n--- Top-Level Topics Summary ---")
         top_level.print_tree(top_k=5)
 
 
 if __name__ == "__main__":
-    # Sample Demo Data - Expanded for better clustering density
+    # Expanded Demo Data
     demo_corpus = [
         # --- Tech & AI ---
         "Large language models are transforming software interaction.",
@@ -159,8 +153,8 @@ if __name__ == "__main__":
     ] * 10  # Multiply by 10 to create a denser semantic space (470 docs)
 
     # Initialize and Fit
-    # Increased n_reduce_to to allow more distinct topics
-    modeler = RobustTopicModeler(n_topics=6, min_topic_size=5)
+    # Increased n_reduce_to to 8 to allow more distinct themes
+    modeler = RobustTopicModeler(n_topics=8, min_topic_size=5)
     modeler.fit(demo_corpus)
 
     # Output Results
