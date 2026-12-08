@@ -16,19 +16,14 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 # Example: Converting notebook to markdown
 
 input_path = "/Users/jethroestrada/Desktop/External_Projects/AI/examples/qdrant-examples/beginners-course/Module1.ipynb"
-include_outputs = True
-include_code = True
-include_comments = True
-merge_consecutive_code = False
-save_as = "md"
 
 content = extract_text_from_ipynb(
     input_path,
-    include_outputs=include_outputs,
-    include_code=include_code,
-    include_comments=include_comments,
-    merge_consecutive_code=merge_consecutive_code,
-    save_as=save_as,
+    include_outputs=True,
+    include_code=True,
+    include_comments=True,
+    merge_consecutive_code=False,
+    save_as="md",
 )
 
 # --- Save output ---
