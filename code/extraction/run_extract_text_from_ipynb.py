@@ -13,7 +13,7 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 # /Users/jethroestrada/Desktop/External_Projects/AI/examples/qdrant-examples/beginners-course
 # /Users/jethroestrada/Desktop/External_Projects/AI/examples/qdrant-examples/course
 
-# Example:
+# Example: Converting notebook to markdown
 
 input_path = "/Users/jethroestrada/Desktop/External_Projects/AI/examples/qdrant-examples/beginners-course/Module1.ipynb"
 include_outputs = True
