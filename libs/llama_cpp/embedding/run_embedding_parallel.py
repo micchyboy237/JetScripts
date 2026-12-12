@@ -1,29 +1,46 @@
-# File: embed_client_demo.py
+# JetScripts/libs/llama_cpp/embedding/run_embedding_parallel.py
 from __future__ import annotations
 
+import logging
+import statistics
+import sys
 import time
 
-from jet.adapters.llama_cpp.embeddings import LlamacppEmbedding
+from jet.adapters.llama_cpp.embed_utils import (
+    configure_embed_pool,
+    embed,
+    shutdown_embed_pool,
+)
 from rich.console import Console
+from rich.table import Table
 
 console = Console()
-MAX_WORKERS = 6
-embedder = LlamacppEmbedding(max_workers=MAX_WORKERS)
+logger = logging.getLogger("llama_embed")
+
+# --- Settings -------------------------------------------------------------- #
+SERVER_SLOTS = 4  # must match `--parallel` in your llama-server command
+MAX_WORKERS = 2  # client threads (start low; the benchmark will tell you more)
+BATCH_SIZE = 8  # texts per request
+DOC_PREFIX = "search_document: "  # nomic-embed-text-v2-moe needs a task prefix
 
 
 def timed_batch_embed(
     texts: list[str],
     batch_size: int,
+    max_workers: int | None = None,
 ) -> tuple[list[list[float]], float]:
     """Run batch embed and return results + wall-clock time in seconds."""
     start = time.perf_counter()
-    embeddings = embedder.embed_parallel(texts, batch_size=batch_size)
+    embeddings = embed(
+        texts,
+        batch_size=batch_size,
+        max_workers=max_workers,
+        prefix=DOC_PREFIX,
+    )
     elapsed = time.perf_counter() - start
     return embeddings, elapsed
 
 
-# === Real-world example data ===
-# 100 unique support articles / product FAQs (short-medium length)
 ORIGINAL_DOCS = [
     "Our return policy allows returns within 30 days of purchase with original packaging.",
     "To reset your password, click 'Forgot Password' on the login page and follow the email instructions.",
@@ -123,38 +140,94 @@ ORIGINAL_DOCS = [
     "White-label options remove branding for agency and reseller partners.",
 ]
 
-# Use ORIGINAL_DOCS directly since it now contains 100 unique items
 SAMPLE_DOCS = ORIGINAL_DOCS
 
 
+def make_unique_docs(n: int) -> list[str]:
+    """Build n unique texts by tagging copies of the samples (dedup removes exact repeats)."""
+    return [f"{ORIGINAL_DOCS[i % len(ORIGINAL_DOCS)]} (ref {i})" for i in range(n)]
+
+
+def benchmark(
+    configs: list[tuple[int, int]],
+    n_docs: int = 480,
+    repeats: int = 3,
+) -> None:
+    """Compare (workers, batch_size) pairs. Reports the median of ``repeats`` runs."""
+    previous_level = logger.level
+    logger.setLevel(logging.WARNING)  # keep per-run output clean
+    docs = make_unique_docs(n_docs)
+
+    try:
+        console.print("[dim]Warm-up run (not timed)...[/dim]")
+        embed(docs[:32], prefix=DOC_PREFIX, show_progress=False)
+
+        table = Table(
+            title=f"Embedding benchmark: {n_docs} docs, median of {repeats} runs"
+        )
+        for col in ("Workers", "Batch", "In flight", "Median s", "Docs/sec"):
+            table.add_column(col, justify="right")
+
+        for workers, bs in configs:
+            shutdown_embed_pool()  # pool size is fixed at first use
+            configure_embed_pool(workers)
+            times: list[float] = []
+            for run in range(repeats):
+                start = time.perf_counter()
+                embed(docs, prefix=DOC_PREFIX, batch_size=bs, show_progress=False)
+                times.append(time.perf_counter() - start)
+                console.print(
+                    f"[dim]workers={workers} batch={bs} run {run + 1}: "
+                    f"{times[-1]:.2f}s[/dim]"
+                )
+            med = statistics.median(times)
+            table.add_row(
+                str(workers),
+                str(bs),
+                str(workers * bs),
+                f"{med:.2f}",
+                f"{n_docs / med:.1f}",
+            )
+
+        console.print(table)
+    finally:
+        logger.setLevel(previous_level)
+        shutdown_embed_pool()
+
+
 if __name__ == "__main__":
+    # Show the concurrency report; keep every other library quiet.
+    logging.basicConfig(level=logging.WARNING, format="%(message)s")
+    logger.setLevel(logging.INFO)
+
     console.rule("llama.cpp Embedding Server Performance Demo")
     console.print(
         "\n[bold cyan]Scenario:[/bold cyan] Indexing customer support articles "
         "for semantic search in a helpdesk RAG system.\n"
-        "Goal: Measure embedding throughput at different dataset sizes.\n"
+        "Goal: Measure embedding throughput and verify concurrency.\n"
     )
-
     console.print(f"[green]Dataset size:[/green] {len(SAMPLE_DOCS)} documents")
     console.print(
-        f"[green]Using concurrent version[/green] (max_workers={MAX_WORKERS}) – "
-        f"leverages --parallel {MAX_WORKERS} + continuous batching\n"
+        f"[green]Client:[/green] {MAX_WORKERS} workers x batch_size={BATCH_SIZE} "
+        f"= {MAX_WORKERS * BATCH_SIZE} texts in flight | "
+        f"[green]Server:[/green] --parallel {SERVER_SLOTS}\n"
     )
 
-    embeddings, time_taken = timed_batch_embed(SAMPLE_DOCS, batch_size=2)
+    configure_embed_pool(MAX_WORKERS)  # must run before the first embed()
+    embeddings, time_taken = timed_batch_embed(
+        SAMPLE_DOCS, batch_size=BATCH_SIZE, max_workers=MAX_WORKERS
+    )
     throughput = len(SAMPLE_DOCS) / time_taken if time_taken > 0 else 0
-
     console.print(
         f"→ Processed {len(SAMPLE_DOCS)} docs in {time_taken:.2f} seconds "
         f"| ~{throughput:.1f} docs/sec\n"
     )
-
-    # Optional: uncomment to also test smaller / larger batches
-    # console.print("Testing with batch_size=8...")
-    # _, time_b8 = timed_batch_embed(SAMPLE_DOCS, batch_size=8)
-    # console.print(f"  → batch_size=8: {time_b8:.2f} seconds\n")
-
     console.print(
-        "[yellow]Tip:[/yellow] Adjust MAX_WORKERS or batch_size to find optimal "
-        "throughput for your hardware. All 100 docs are unique real-world examples."
+        "[yellow]Tip:[/yellow] Run with [bold]--benchmark[/bold] to compare "
+        "worker / batch-size settings on 480 unique texts."
     )
+
+    if "--benchmark" in sys.argv:
+        benchmark([(3, 2), (1, 8), (2, 8), (2, 16), (3, 8), (2, 32)])
+    else:
+        shutdown_embed_pool()
