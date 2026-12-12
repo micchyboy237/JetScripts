@@ -19,7 +19,7 @@ logger = logging.getLogger("llama_embed")
 
 # --- Settings -------------------------------------------------------------- #
 SERVER_SLOTS = 4  # must match `--parallel` in your llama-server command
-MAX_WORKERS = 2  # client threads (start low; the benchmark will tell you more)
+MAX_WORKERS = 4  # client threads (start low; the benchmark will tell you more)
 BATCH_SIZE = 8  # texts per request
 DOC_PREFIX = "search_document: "  # nomic-embed-text-v2-moe needs a task prefix
 
