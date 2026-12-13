@@ -1,157 +1,418 @@
-from jet.adapters.crewai.factory import create_llm
-from jet.adapters.llama_cpp.config import LLM_MODEL_LG
-
-llm = create_llm(LLM_MODEL_LG)
-
-from crewai import Agent, Crew, Process, Task
+import numpy as np
+import requests
+from jet.adapters.llama_cpp.config import EMBED_BASE_HOST, EMBED_MODEL
 
 
-class DocumentFilterCrew:
-    def __init__(self, topics, documents):
-        self.topics = topics
-        self.documents = documents
+class NomicEmbedClient:
+    def __init__(self, base_url=EMBED_BASE_HOST):
+        self.base_url = base_url
+        self.prompts = {
+            "query": "search_query: ",
+            "passage": "search_document: ",
+            "Classification": "classification: ",
+            "MultilabelClassification": "classification: ",
+            "Clustering": "clustering: ",
+            "PairClassification": "classification: ",
+            "STS": "classification: ",
+            "Summarization": "classification: ",
+            "Speed": "search_document: ",
+        }
 
-    def _create_agents(self):
-        # Agent 1: The Semantic Analyzer (Looks for deep meaning)
-        self.semantic_analyst = Agent(
-            role="Semantic Relevance Analyst",
-            goal="Analyze document descriptions and titles to find deep semantic connections to the provided topics.",
-            backstory="""You are an expert researcher. You look beyond simple keywords to understand 
-            if a document truly addresses the core concepts of a topic. You are precise and conservative; 
-            you only mark a document as relevant if you are sure.""",
-            allow_delegation=False,
-            llm=llm,
-            verbose=True,
-        )
+    def embed(self, texts, task_type="passage"):
+        if not isinstance(texts, list):
+            texts = [texts]
 
-        # Agent 2: The Keyword Matcher (Looks for explicit mentions)
-        self.keyword_matcher = Agent(
-            role="Keyword & Title Specialist",
-            goal="Identify documents that explicitly mention the topics in their titles or descriptions.",
-            backstory="""You are a meticulous librarian. You focus on exact matches and clear indicators 
-            in the document metadata. You ensure nothing obvious is missed.""",
-            allow_delegation=False,
-            llm=llm,
-            verbose=True,
-        )
+        prefix = self.prompts.get(task_type, "search_document: ")
+        prefixed_texts = [prefix + text for text in texts]
 
-        # Agent 3: The Manager (Synthesizes results)
-        self.manager = Agent(
-            role="Document Classification Manager",
-            goal="Oversee the classification process and produce a final, accurate list of relevant document IDs.",
-            backstory="""You are a senior project manager. You receive inputs from your specialists, 
-            resolve any conflicts between their findings, and ensure the final output strictly follows 
-            the required format.""",
-            allow_delegation=True,
-            llm=llm,
-            verbose=True,
-        )
+        try:
+            response = requests.post(
+                f"{self.base_url}/v1/embeddings",
+                json={"model": EMBED_MODEL, "input": prefixed_texts},
+                timeout=30,
+            )
+            response.raise_for_status()
+            data = response.json()
 
-    def _create_tasks(self):
-        # Task for Semantic Analyst
-        task_semantic = Task(
-            description=f"""
-            Review the following documents against these TOPICS: {self.topics}.
-            
-            DOCUMENTS:
-            {self.documents}
+            if "data" in data:
+                embeddings = [item["embedding"] for item in data["data"]]
+            else:
+                embeddings = [data["embedding"]]
 
-            For each document, determine if it is semantically relevant to ANY of the topics.
-            Return a JSON-like list of objects with: 'doc_id' and 'reason'.
-            """,
-            expected_output="A list of dictionaries containing 'doc_id' and 'reason' for relevant documents.",
-            agent=self.semantic_analyst,
-        )
+            # CRITICAL FIX: Convert to numpy and L2 Normalize
+            embs_np = np.array(embeddings)
+            norms = np.linalg.norm(embs_np, axis=1, keepdims=True)
+            # Avoid division by zero
+            norms[norms == 0] = 1
+            normalized_embs = embs_np / norms
 
-        # Task for Keyword Matcher
-        task_keyword = Task(
-            description=f"""
-            Review the same documents against these TOPICS: {self.topics}.
-            
-            DOCUMENTS:
-            {self.documents}
+            return normalized_embs
+        except Exception as e:
+            print(f"Error embedding texts: {e}")
+            return None
 
-            Identify documents where the title or description explicitly contains words related to the topics.
-            Return a JSON-like list of objects with: 'doc_id' and 'match_type'.
-            """,
-            expected_output="A list of dictionaries containing 'doc_id' and 'match_type' for relevant documents.",
-            agent=self.keyword_matcher,
-        )
+    def cosine_similarity(self, vec1, vec2):
+        """Since vectors are already normalized, dot product == cosine similarity"""
+        return np.dot(vec1, vec2)
 
-        # Task for Manager (Final Synthesis)
-        task_synthesis = Task(
-            description=f"""
-            Combine the results from the Semantic Analyst and the Keyword Matcher.
-            
-            TOPICS: {self.topics}
-            
-            Rules for final selection:
-            1. If either agent finds a document relevant, include it.
-            2. Remove duplicates.
-            3. Provide a final summary of why each selected document was chosen.
-            
-            Final Output Format:
-            - List of relevant Document IDs: [ID1, ID2, ...]
-            - Brief justification for the selection.
-            """,
-            expected_output="A clean list of unique Document IDs that are relevant to the topics.",
-            agent=self.manager,
-            context=[task_semantic, task_keyword],  # Ensures manager sees previous work
-        )
-
-        return [task_semantic, task_keyword, task_synthesis]
-
-    def run(self):
-        self._create_agents()
-        tasks = self._create_tasks()
-
-        # Using Hierarchical process allows the manager to delegate and oversee [[39]]
-        crew = Crew(
-            agents=[self.semantic_analyst, self.keyword_matcher, self.manager],
-            tasks=tasks,
-            process=Process.hierarchical,
-            manager_llm=llm,
-            verbose=True,
-        )
-
-        result = crew.kickoff()
-        return result
+    def get_centroid(self, texts, task_type="passage"):
+        """Helper to get the normalized centroid of a list of texts"""
+        embs = self.embed(texts, task_type=task_type)
+        if embs is None or len(embs) == 0:
+            return None
+        centroid = np.mean(embs, axis=0)
+        # Re-normalize the centroid
+        norm = np.linalg.norm(centroid)
+        if norm == 0:
+            return centroid
+        return centroid / norm
 
 
-# --- Sample Data for Demonstration ---
+def run_classification():
+    print("=== Single-Label Classification Example (Improved) ===\n")
 
-sample_topics = ["Artificial Intelligence Ethics", "Renewable Energy Storage"]
+    # 1. Define the items to classify
+    tickets = [
+        "My password isn't working and I can't log in",
+        "I was charged twice for my subscription",
+        "How do I export my data to CSV?",
+        "The app crashes when I upload a photo",
+    ]
 
-sample_documents = [
-    {
-        "id": "AI-101",
-        "title": "Bias in Machine Learning Models",
-        "description": "A study on how training data affects AI fairness.",
-    },
-    {
-        "id": "ENERGY-202",
-        "title": "Lithium-Ion Battery Advances",
-        "description": "New methods for storing solar energy efficiently.",
-    },
-    {
-        "id": "HIST-303",
-        "title": "The Industrial Revolution",
-        "description": "A historical overview of 19th-century manufacturing.",
-    },
-    {
-        "id": "AI-404",
-        "title": "Neural Network Architectures",
-        "description": "Technical deep dive into transformer models without ethical discussion.",
-    },
-    {
-        "id": "GREEN-505",
-        "title": "Wind Turbine Maintenance",
-        "description": "Best practices for repairing offshore wind farms.",
-    },
-]
+    # 2. Define category EXAMPLES (Better than generic descriptions)
+    categories = {
+        "Technical Support": [
+            "I can't log in to my account",
+            "The app keeps crashing on startup",
+            "I found a bug in the settings menu",
+        ],
+        "Billing": [
+            "I was charged incorrectly",
+            "How do I update my credit card?",
+            "I want a refund for my last payment",
+        ],
+        "Feature Request": [
+            "Can you add a dark mode?",
+            "I wish I could export to PDF",
+            "Please add support for multiple languages",
+        ],
+    }
+
+    # 3. Get embeddings for tickets
+    print("Embedding tickets...")
+    ticket_embs = client.embed(tickets, task_type="Classification")
+
+    # 4. Calculate centroids for each category
+    print("Calculating category centroids...")
+    cat_names = list(categories.keys())
+    cat_centroids = []
+
+    for cat_name, examples in categories.items():
+        cent = client.get_centroid(examples, task_type="Classification")
+        cat_centroids.append(cent)
+
+    if ticket_embs is None or any(c is None for c in cat_centroids):
+        return
+
+    # 5. Classify each ticket by finding the closest category centroid
+    print("\nResults:")
+    print("-" * 50)
+    for i, ticket in enumerate(tickets):
+        similarities = [
+            client.cosine_similarity(ticket_embs[i], cent) for cent in cat_centroids
+        ]
+        best_idx = np.argmax(similarities)
+        best_cat = cat_names[best_idx]
+        score = similarities[best_idx]
+
+        print(f"Ticket: '{ticket}'")
+        print(f"→ Category: {best_cat} (Score: {score:.4f})\n")
+
+
+def run_multilabel_classification():
+    print("=== Multilabel Classification Example ===\n")
+
+    articles = [
+        "New iPhone release features AI-powered camera and improved battery life",
+        "Tesla announces price cuts on Model 3 and Model Y vehicles",
+        "Study shows Mediterranean diet reduces heart disease risk",
+    ]
+
+    tags = {
+        "Technology": [
+            "New smartphone released with AI features",
+            "Latest software update for laptops",
+        ],
+        # Added "product launch" to help bridge Tech/Business
+        "Business": [
+            "Stock market hits record high",
+            "Company announces quarterly earnings",
+            "Major tech company releases new product",
+        ],
+        "Health": [
+            "Benefits of daily exercise",
+            "New study on heart health",
+            "Diet impacts disease risk",
+        ],
+        "Automotive": [
+            "Electric vehicle sales rise",
+            "New car model review",
+            "Tesla releases new vehicle",
+        ],
+    }
+
+    print("Embedding articles and tags...")
+    article_embs = client.embed(articles, task_type="MultilabelClassification")
+
+    tag_names = list(tags.keys())
+    tag_centroids = []
+    for tag_name, examples in tags.items():
+        cent = client.get_centroid(examples, task_type="MultilabelClassification")
+        tag_centroids.append(cent)
+
+    if article_embs is None or any(c is None for c in tag_centroids):
+        return
+
+    THRESHOLD = 0.50
+
+    print("\nResults:")
+    print("-" * 50)
+    for i, article in enumerate(articles):
+        relevant_tags = []
+        scores = {}
+
+        for j, tag_name in enumerate(tag_names):
+            sim = client.cosine_similarity(article_embs[i], tag_centroids[j])
+            scores[tag_name] = sim
+            if sim > THRESHOLD:
+                relevant_tags.append(tag_name)
+
+        print(f"Article: '{article[:60]}...'")
+        print(f"Tags: {relevant_tags}")
+        print(f"Scores: {', '.join([f'{k}: {v:.2f}' for k, v in scores.items()])}")
+        print()
+
+
+def run_clustering():
+    print("=== Clustering Example ===\n")
+    from sklearn.cluster import KMeans
+
+    # 1. Define feedback items
+    feedback_items = [
+        "Love the new dark mode feature!",
+        "The app is too slow when loading images",
+        "Would be great to have offline mode",
+        "Battery drain is excessive after update",
+        "Please add support for multiple accounts",
+        "UI is confusing on smaller screens",
+        "Export feature doesn't work properly",
+        "Best productivity app I've used",
+        "Need better search functionality",
+        "Crashes frequently on Android 14",
+    ]
+
+    # 2. Get embeddings
+    print("Embedding feedback items...")
+    embeddings = client.embed(feedback_items, task_type="Clustering")
+
+    if embeddings is None:
+        return
+
+    # 3. Perform K-Means clustering
+    NUM_CLUSTERS = 3
+    print(f"Running K-Means with {NUM_CLUSTERS} clusters...")
+    kmeans = KMeans(n_clusters=NUM_CLUSTERS, random_state=42, n_init=10)
+    clusters = kmeans.fit_predict(embeddings)
+
+    # 4. Group and display results
+    clustered_feedback = {}
+    for i, cluster_id in enumerate(clusters):
+        if cluster_id not in clustered_feedback:
+            clustered_feedback[cluster_id] = []
+        clustered_feedback[cluster_id].append(feedback_items[i])
+
+    print("\nResults:")
+    print("-" * 50)
+    for cluster_id, items in sorted(clustered_feedback.items()):
+        print(f"\n=== Cluster {cluster_id} ({len(items)} items) ===")
+        for item in items:
+            print(f"  • {item}")
+
+
+def run_pair_classification():
+    print("=== Pair Classification Example (Final Polish) ===\n")
+
+    question_pairs = [
+        ("How do I reset my password?", "What's the process to change my password?"),
+        ("How do I reset my password?", "Where can I find billing information?"),
+        ("Can I cancel my subscription?", "How do I stop recurring payments?"),
+        ("What are your business hours?", "When is customer support available?"),
+    ]
+
+    q1_list = [q1 for q1, _ in question_pairs]
+    q2_list = [q2 for _, q2 in question_pairs]
+
+    print("Embedding questions...")
+    q1_embs = client.embed(q1_list, task_type="STS")
+    q2_embs = client.embed(q2_list, task_type="STS")
+
+    if q1_embs is None or q2_embs is None:
+        return
+
+    print("\nResults:")
+    print("-" * 50)
+    # Lowered to 0.55 to catch semantic equivalents like "cancel" vs "stop"
+    DUPLICATE_THRESHOLD = 0.55
+
+    for i, (q1, q2) in enumerate(question_pairs):
+        sim = client.cosine_similarity(q1_embs[i], q2_embs[i])
+        relationship = "Duplicate" if sim > DUPLICATE_THRESHOLD else "Different"
+
+        print(f"Q1: {q1}")
+        print(f"Q2: {q2}")
+        print(f"→ Relationship: {relationship} (Similarity: {sim:.4f})\n")
+
+
+def run_sts():
+    print("=== Semantic Textual Similarity (STS) Example ===\n")
+
+    # 1. Define text pairs
+    text_pairs = [
+        ("The cat sat on the mat", "A feline was resting on the rug"),
+        ("The cat sat on the mat", "The dog ran in the park"),
+        ("Python is great for data science", "Data science works well with Python"),
+        ("I love ice cream", "Chocolate ice cream is my favorite"),
+    ]
+
+    # 2. Embed both sentences in each pair
+    print("Embedding sentence pairs...")
+    sent1_list = [s1 for s1, _ in text_pairs]
+    sent2_list = [s2 for _, s2 in text_pairs]
+
+    sent1_embs = client.embed(sent1_list, task_type="STS")
+    sent2_embs = client.embed(sent2_list, task_type="STS")
+
+    if sent1_embs is None or sent2_embs is None:
+        return
+
+    # 3. Calculate similarity scores
+    print("\nResults:")
+    print("-" * 50)
+    for i, (s1, s2) in enumerate(text_pairs):
+        sim = client.cosine_similarity(sent1_embs[i], sent2_embs[i])
+
+        # Map to STS score (0-5 scale)
+        sts_score = sim * 5
+
+        print(f"Sentence 1: {s1}")
+        print(f"Sentence 2: {s2}")
+        print(f"Cosine Similarity: {sim:.4f}")
+        print(f"STS Score (0-5): {sts_score:.2f}")
+        print()
+
+    # 4. Bonus: Content Deduplication Example
+    print("\n=== Bonus: News Deduplication ===")
+    news_articles = [
+        "Apple releases new iPhone with advanced camera",
+        "New iPhone from Apple features improved photography",
+        "Samsung launches Galaxy S25 with AI capabilities",
+        "Google announces Pixel 9 with enhanced features",
+    ]
+
+    article_embs = client.embed(news_articles, task_type="STS")
+    if article_embs is None:
+        return
+
+    duplicates = []
+    for i in range(len(news_articles)):
+        for j in range(i + 1, len(news_articles)):
+            sim = client.cosine_similarity(article_embs[i], article_embs[j])
+            if sim > 0.90:
+                duplicates.append((i, j, sim))
+
+    if duplicates:
+        print("Potential duplicates found:")
+        for i, j, sim in duplicates:
+            print(f"  Articles {i} & {j}: similarity={sim:.3f}")
+            print(f"    '{news_articles[i][:50]}...'")
+            print(f"    '{news_articles[j][:50]}...'")
+    else:
+        print("No duplicates found above threshold 0.90")
+
+
+def run_summarization():
+    print("=== Extractive Summarization Example ===\n")
+
+    # 1. Define a document
+    document = """
+    Artificial intelligence has transformed many industries in recent years. 
+    Machine learning algorithms can now diagnose diseases with accuracy comparable to human doctors. 
+    Self-driving cars are becoming increasingly common on our roads. 
+    AI-powered chatbots handle customer service inquiries efficiently. 
+    However, concerns about job displacement and privacy remain significant challenges. 
+    Regulators worldwide are working to establish guidelines for ethical AI development. 
+    The technology continues to evolve rapidly, with new breakthroughs announced regularly.
+    """
+
+    # 2. Split into sentences (simple split for demo)
+    sentences = [s.strip() for s in document.split(".") if s.strip()]
+    # Add period back for readability
+    sentences = [s + "." for s in sentences]
+
+    print(f"Document has {len(sentences)} sentences.")
+
+    # 3. Get embeddings
+    print("Embedding sentences...")
+    sentence_embs = client.embed(sentences, task_type="Summarization")
+
+    if sentence_embs is None:
+        return
+
+    # 4. Calculate centroid (average embedding represents the whole document)
+    centroid = np.mean(sentence_embs, axis=0)
+
+    # 5. Find sentences closest to centroid
+    similarities = [client.cosine_similarity(centroid, emb) for emb in sentence_embs]
+
+    # Select top 3 most representative sentences
+    NUM_SUMMARY_SENTENCES = 3
+    top_indices = np.argsort(similarities)[-NUM_SUMMARY_SENTENCES:][::-1]
+    top_indices_sorted = sorted(top_indices)  # Keep original order
+
+    summary_sentences = [sentences[i] for i in top_indices_sorted]
+
+    print("\nExtractive Summary:")
+    print("-" * 50)
+    for sent in summary_sentences:
+        print(f"  • {sent}")
+
+    # 6. Bonus: Evaluate a generated summary
+    print("\n=== Bonus: Summary Quality Evaluation ===")
+    original_text = "The company reported record profits of $5 billion in Q4"
+    good_summary = "Company achieves $5B profit in fourth quarter"
+    bad_summary = "The weather was nice today"
+
+    embs = client.embed(
+        [original_text, good_summary, bad_summary], task_type="Summarization"
+    )
+    if embs is None:
+        return
+
+    gen_sim = client.cosine_similarity(embs[0], embs[1])
+    bad_sim = client.cosine_similarity(embs[0], embs[2])
+
+    print(f"Original: '{original_text}'")
+    print(f"Good Summary: '{good_summary}' → Similarity: {gen_sim:.4f}")
+    print(f"Bad Summary: '{bad_summary}' → Similarity: {bad_sim:.4f}")
+
 
 if __name__ == "__main__":
-    filter_crew = DocumentFilterCrew(topics=sample_topics, documents=sample_documents)
-    results = filter_crew.run()
-    print("\n--- FINAL RELEVANT DOCUMENTS ---")
-    print(results.raw)
+    # Initialize client
+    client = NomicEmbedClient()
+
+    run_classification()
+    run_multilabel_classification()
+    run_clustering()
+    run_pair_classification()
+    run_sts()
+    run_summarization()
