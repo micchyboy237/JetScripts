@@ -1,9 +1,9 @@
 import os
 import shutil
-from typing import List
 
-from jet.file.utils import load_file, save_file
-from jet.models.chunkers import DocChunkResult
+from jet.adapters.turftopic.missav import get_missav_video_records_by_code
+from jet.file.utils import save_file
+from jet.wordnet.keywords.helpers import preprocess_texts
 from jet.wordnet.word_cooccurrence import find_cooccurring_words
 
 if __name__ == "__main__":
@@ -14,10 +14,16 @@ if __name__ == "__main__":
     )
     shutil.rmtree(output_dir, ignore_errors=True)
 
-    docs_file = "/Users/jethroestrada/Desktop/External_Projects/Jet_Projects/JetScripts/vectors/semantic_search/generated/run_semantic_search/react_native/search_results.json"
-    chunks: List[DocChunkResult] = load_file(docs_file)["results"][:50]
+    code = "juc"
+    texts = [
+        f"{v.title}\n{v.details}" for v in get_missav_video_records_by_code(code=[code])
+    ]
+    preprocessed_texts = preprocess_texts(texts)
 
-    texts = [f"{doc['header']}\n{doc['content']}" for doc in chunks]
-
-    results = find_cooccurring_words(texts, min_docs=2, ngram_range=(1, 2))
+    results = find_cooccurring_words(texts, min_docs=5, ngram_range=(1, 1))
     save_file(results, f"{output_dir}/results.json")
+
+    preprocessed_results = find_cooccurring_words(
+        preprocessed_texts, min_docs=5, ngram_range=(1, 1)
+    )
+    save_file(preprocessed_results, f"{output_dir}/preprocessed_results.json")
