@@ -52,7 +52,7 @@ def main_run_ngram_examples(texts, output_dir):
     )
     save_file(all_ngrams, f"{output_dir}/2_all_ngrams_count.json")
 
-    # filtered_ngrams = count_ngrams([text.lower() for text in texts], min_count=2)
+    # filtered_ngrams = count_ngrams([text.lower() for text in texts], min_count=10)
     # save_file(filtered_ngrams, f"{output_dir}/3_filtered_ngrams_min_count_2.json")
 
     # result = get_most_common_ngrams([text.lower() for text in texts])
@@ -60,7 +60,7 @@ def main_run_ngram_examples(texts, output_dir):
 
     # result = get_common_texts(
     #     [text.lower() for text in texts],
-    #     includes_pos=["PROPN", "NOUN", "VERB", "ADJ", "ADV"],
+    #     includes_pos=["PROPN", "NOUN", "VERB", "ADJ"],
     # )
     # save_file(result, f"{output_dir}/5_common_texts.json")
 
@@ -68,12 +68,12 @@ def main_run_ngram_examples(texts, output_dir):
         texts,
         min_words=1,
         max_words=3,
-        min_doc_count=2,
+        min_doc_count=10,
     )
     save_file(result, f"{output_dir}/6.1_scored_documents.json")
 
     result = score_documents_by_ngrams(
-        texts, min_doc_count=2, ngrams=["husband", "wife", "mother", "son"]
+        texts, min_doc_count=10, ngrams=["husband", "wife", "mother", "son"]
     )
     save_file(result, f"{output_dir}/6.2_scored_documents_with_ngrams.json")
 
@@ -81,24 +81,19 @@ def main_run_ngram_examples(texts, output_dir):
         [text.lower() for text in texts],
         is_start_ngrams=False,
         top_n=10,
-        includes_pos=["PROPN", "NOUN", "VERB", "ADJ", "ADV"],
+        includes_pos=["PROPN", "NOUN", "VERB", "ADJ"],
     )
     save_file(result, f"{output_dir}/6_grouped_sentences.json")
 
     range_results = list(
         get_ngrams_by_range(
-            texts, min_words=1, max_words=3, count=(2,), show_count=True
+            texts, min_words=1, max_words=3, count=(10,), show_count=True
         )
     )
     save_file(range_results, f"{output_dir}/7_ngrams_by_range.json")
 
-    count_results = list(
-        get_ngrams_by_range(texts, min_words=1, max_words=3, count=2, show_count=True)
-    )
-    save_file(count_results, f"{output_dir}/8_ngrams_by_count.json")
-
     results = filter_texts_by_multi_ngram_count(
-        texts, min_words=1, max_words=3, count=(2,), count_all_ngrams=True
+        texts, min_words=1, max_words=3, count=(10,), count_all_ngrams=True
     )
     save_file(results, f"{output_dir}/9_filtered_texts.json")
 
@@ -129,7 +124,7 @@ def main_run_ngram_examples(texts, output_dir):
     save_file({"weight": weight}, f"{output_dir}/15_ngram_weight.json")
 
     ngram_results = count_ngrams_with_texts(
-        texts=[text.lower() for text in texts], min_words=1, min_count=2, max_words=3
+        texts=[text.lower() for text in texts], min_words=1, min_count=10, max_words=3
     )
     output_path = f"{output_dir}/16_ngrams_with_texts.json"
     save_file(ngram_results, output_path)
