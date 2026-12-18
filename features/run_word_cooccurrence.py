@@ -3,11 +3,9 @@ import shutil
 import time
 
 from jet.adapters.turftopic.missav import get_missav_video_records_by_code
-from jet.adapters.turftopic.vectorizers.entity_free import EntityFreeVectorizer
 from jet.file.utils import save_file
 from jet.wordnet.keywords.helpers import preprocess_texts
 from jet.wordnet.word_cooccurrence import find_cooccurring_words
-from tqdm import tqdm
 
 
 def log_step(step_name: str, start_time: float) -> float:
@@ -40,7 +38,24 @@ if __name__ == "__main__":
 
     print("Preprocessing texts & finding co-occurring words...")
     preprocessed_texts = preprocess_texts(texts, ["NOUN"])
-    print("Finding cooccurring ngrams on preprocessed texts...")
+    step_start = log_step("Preprocess", step_start)
+
+    print(
+        "Finding cooccurring ngrams on preprocessed texts (max_cooccurrence_size=2)..."
+    )
+    preprocessed_results = find_cooccurring_words(
+        preprocessed_texts,
+        min_docs=8,
+        ngram_range=(1, 1),
+        max_cooccurrence_size=2,
+        track_document_ids=True,
+    )
+    save_file(preprocessed_results, f"{output_dir}/preprocessed_results_size_2.json")
+    step_start = log_step("Co-occurrence (max_cooccurrence_size=2)", step_start)
+
+    print(
+        "Finding cooccurring ngrams on preprocessed texts (max_cooccurrence_size=3)..."
+    )
     preprocessed_results = find_cooccurring_words(
         preprocessed_texts,
         min_docs=8,
@@ -48,13 +63,13 @@ if __name__ == "__main__":
         max_cooccurrence_size=3,
         track_document_ids=True,
     )
-    save_file(preprocessed_results, f"{output_dir}/preprocessed_results.json")
-    step_start = log_step("Preprocess & co-occurrence", step_start)
+    save_file(preprocessed_results, f"{output_dir}/preprocessed_results_size_3.json")
+    step_start = log_step("Co-occurrence (max_cooccurrence_size=3)", step_start)
 
     # Using vectorizer
-    vectorizer = EntityFreeVectorizer(
-        nlp="en_core_web_sm", min_df=5, include_pos={"NOUN"}
-    )
+    # vectorizer = EntityFreeVectorizer(
+    # nlp="en_core_web_sm", min_df=5, include_pos={"NOUN"}
+    # )
 
     # Fit vocabulary and transform documents into a sparse document-term matrix
     # print(f"Fitting {len(texts)} docs...")
@@ -74,20 +89,20 @@ if __name__ == "__main__":
     # step_start = log_step("Vocabulary & dense counts export", step_start)
 
     # Generate joined tokens per doc
-    print("Tokenizing & computing co-occurring words...")
-    vectorized_texts = [
-        " ".join(vectorizer.flexible_tokenize(doc))
-        for doc in tqdm(texts, desc="Vectorizing texts", unit="doc")
-    ]
-    print("Finding cooccurring ngrams on vectorized texts...")
-    vectorized_results = find_cooccurring_words(
-        vectorized_texts,
-        min_docs=8,
-        ngram_range=(1, 1),
-        max_cooccurrence_size=3,
-        track_document_ids=True,
-    )
-    save_file(vectorized_results, f"{output_dir}/vectorized_results.json")
-    step_start = log_step("Tokenize & vectorized co-occurrence", step_start)
+    # print("Tokenizing & computing co-occurring words...")
+    # vectorized_texts = [
+    #     " ".join(vectorizer.flexible_tokenize(doc))
+    #     for doc in tqdm(texts, desc="Vectorizing texts", unit="doc")
+    # ]
+    # print("Finding cooccurring ngrams on vectorized texts...")
+    # vectorized_results = find_cooccurring_words(
+    #     vectorized_texts,
+    #     min_docs=8,
+    #     ngram_range=(1, 1),
+    #     max_cooccurrence_size=3,
+    #     track_document_ids=True,
+    # )
+    # save_file(vectorized_results, f"{output_dir}/vectorized_results.json")
+    # step_start = log_step("Tokenize & vectorized co-occurrence", step_start)
 
     print(f"All steps complete in {time.perf_counter() - script_start:.2f}s.")
