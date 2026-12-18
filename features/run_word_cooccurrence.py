@@ -41,7 +41,7 @@ if __name__ == "__main__":
     preprocessed_texts = preprocess_texts(texts, ["NOUN"])
     step_start = log_step("Preprocess", step_start)
 
-    print("Preprocessing texts & finding co-occurring words...")
+    print("Counting ngrams doc occurrences on preprocessed texts...")
     ngrams_count = count_ngrams_with_texts(
         texts=preprocessed_texts, min_words=1, min_count=10, max_words=3
     )
