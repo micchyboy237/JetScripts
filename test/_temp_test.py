@@ -93,8 +93,8 @@ Analyze each word or phrase independently. Do not look for narrative context. Re
 from jet.adapters.llama_cpp.config import DEFAULT_LLM_MODEL_LG
 
 model_name = DEFAULT_LLM_MODEL_LG
-client = get_llm_client("http://localhost:9080/v1")
-# client = get_llm_client()
+# client = get_llm_client("http://localhost:9080/v1")
+client = get_llm_client()
 
 
 class PersonRelevantNoun(BaseModel):
