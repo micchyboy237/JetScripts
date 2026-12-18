@@ -1,7 +1,7 @@
 import os
 import shutil
 
-from jet.adapters.turftopic.missav import get_missav_videos_by_code_videos
+from jet.adapters.turftopic.missav import get_missav_corpus_by_code
 from jet.file.utils import save_file
 
 # from jet.wordnet.pos_tagger import POSTagger
@@ -181,6 +181,6 @@ if __name__ == "__main__":
     # sub_output_dir = f"{OUTPUT_DIR}/jobs"
     # main_run_ngram_examples(texts, sub_output_dir)
 
-    texts = get_missav_videos_by_code_videos(code=["juc"])
+    texts = get_missav_corpus_by_code(code=["juc"])
     sub_output_dir = f"{OUTPUT_DIR}/missav_videos"
     main_run_ngram_examples(texts, sub_output_dir)
