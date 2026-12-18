@@ -43,9 +43,14 @@ if __name__ == "__main__":
 
     print("Counting ngrams doc occurrences on preprocessed texts...")
     ngrams_count = count_ngrams_with_texts(
-        texts=preprocessed_texts, min_words=1, min_count=10, max_words=3
+        texts=preprocessed_texts,
+        min_words=1,
+        min_count=10,
+        max_words=3,
+        include_percentage=True,
     )
     save_file(ngrams_count, f"{output_dir}/ngrams_count.json")
+    step_start = log_step("Ngrams counting", step_start)
 
     print("Finding cooccurring ngrams on preprocessed texts...")
     preprocessed_results = find_cooccurring_words(
