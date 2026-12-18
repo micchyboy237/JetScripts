@@ -62,19 +62,6 @@ if __name__ == "__main__":
     save_file(preprocessed_results, f"{output_dir}/preprocessed_results.json")
     step_start = log_step("Co-occurrence", step_start)
 
-    print(
-        "Finding cooccurring ngrams on preprocessed texts (max_cooccurrence_size=3)..."
-    )
-    preprocessed_results = find_cooccurring_words(
-        preprocessed_texts,
-        min_docs=8,
-        ngram_range=(1, 1),
-        max_cooccurrence_size=3,
-        track_document_ids=True,
-    )
-    save_file(preprocessed_results, f"{output_dir}/preprocessed_results_size_3.json")
-    step_start = log_step("Co-occurrence (max_cooccurrence_size=3)", step_start)
-
     # Using vectorizer
     # vectorizer = EntityFreeVectorizer(
     # nlp="en_core_web_sm", min_df=5, include_pos={"NOUN"}
