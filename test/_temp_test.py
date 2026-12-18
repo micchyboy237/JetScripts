@@ -90,14 +90,11 @@ Output: {"relevant_nouns": [{"noun": "teacher", "category": "role"}, {"noun": "c
 Analyze each word or phrase independently. Do not look for narrative context. Return ONLY person-related items."""
 
 
-# from jet.adapters.llama_cpp.config import DEFAULT_LLM_MODEL
-# model_name = DEFAULT_LLM_MODEL
-# client = get_llm_client("http://localhost:9080/v1")
-
-from jet.adapters.llama_cpp.config import DEFAULT_LLM_MODEL_LG, LLM_BASE_URL
+from jet.adapters.llama_cpp.config import DEFAULT_LLM_MODEL_LG
 
 model_name = DEFAULT_LLM_MODEL_LG
-client = get_llm_client(LLM_BASE_URL)
+client = get_llm_client("http://localhost:9080/v1")
+# client = get_llm_client()
 
 
 class PersonRelevantNoun(BaseModel):
