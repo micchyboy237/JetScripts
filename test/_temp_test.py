@@ -6,26 +6,6 @@ from pydantic import BaseModel, Field
 
 client = get_llm_client("http://localhost:9080/v1")
 
-SYSTEM_MESSAGE = """
-You are a flexible semantic classifier for nouns related to people. 
-Your goal is to identify common nouns that have a strong semantic connection to humans, their lives, identities, or interactions.
-
-CATEGORIES (Use these as guidelines, not strict limits):
-1. family_member: Any relative or kin (e.g., mother, cousin, ancestor, in-law).
-2. possession: Items owned, used, or carried by people (e.g., car, phone, wallet, clothes, tools).
-3. relationship: Social or professional connections (e.g., friend, boss, rival, teammate).
-4. role: Jobs, titles, or functions people perform (e.g., doctor, student, leader, artist).
-
-GUIDELINES:
-- Be inclusive. If a noun is commonly associated with people, include it.
-- Exclude Proper Nouns (names of specific people, places, brands).
-- Exclude Pure Locations (cities, countries, rooms) unless they describe a person's status (e.g., 'resident').
-- Exclude Abstract Concepts (love, time) and Nature (trees, sky) unless they are metaphors for human traits.
-- If a word is ambiguous but has a common human-related meaning, include it with lower confidence.
-
-Assign a confidence score (0.0 - 1.0) based on how strongly the word relates to a person.
-"""
-
 
 class PersonRelevantNoun(BaseModel):
     """A noun that is semantically related to a person concept."""
@@ -33,18 +13,11 @@ class PersonRelevantNoun(BaseModel):
     noun: str = Field(..., description="The original noun from the input")
     category: Literal[
         "family_member",
-        "possession",
         "relationship",
         "role",
     ] = Field(
         ...,
         description="The semantic category of the noun",
-    )
-    confidence: float = Field(
-        ...,
-        ge=0.0,
-        le=1.0,
-        description="Confidence score (0-1) that this noun fits the category.",
     )
 
 
@@ -53,7 +26,7 @@ class NounExtractionResult(BaseModel):
 
     relevant_nouns: list[PersonRelevantNoun] = Field(
         ...,
-        description="List of nouns that are semantically related to persons.",
+        description="List of nouns that are semantically related to persons (family, roles, relationships). Excludes proper nouns, locations, possessions, and generic objects.",
     )
 
 
@@ -61,8 +34,8 @@ def extract_person_relevant_nouns(text: str) -> NounExtractionResult:
     """
     Filter and categorize nouns from a list or text based on their semantic relationship to persons.
 
-    Designed for inputs without contextual relationships (e.g., raw word lists).
-    Evaluates each word individually based on its primary definition.
+    This function is designed for inputs without contextual relationships (e.g., raw word lists).
+    It evaluates each word individually to determine if it belongs to a person-related category.
 
     Args:
         text: The input text or list of words.
@@ -70,20 +43,45 @@ def extract_person_relevant_nouns(text: str) -> NounExtractionResult:
     Returns:
         A NounExtractionResult containing filtered and categorized nouns.
     """
+    system_message = (
+        "You are a strict semantic classifier. You will receive a list of words or text. "
+        "Your job is to filter and categorize ONLY common nouns that define or describe a person. "
+        "\n\n"
+        "INCLUDE only these categories:\n"
+        "1. family_member: mother, father, son, daughter, sibling, cousin, aunt, uncle.\n"
+        "2. relationship: friend, enemy, colleague, boss, neighbor, partner, spouse.\n"
+        "3. role: doctor, teacher, manager, student, engineer, artist, leader.\n"
+        "\n\n"
+        "STRICTLY EXCLUDE:\n"
+        "- Proper nouns (John, Mary, London, Google).\n"
+        "- Locations (office, park, city, kitchen, room).\n"
+        "- Possessions/Objects (car, house, phone, laptop, wallet, keys, tree, cloud).\n"
+        "- Abstract concepts (happiness, time, speed).\n"
+        "\n\n"
+        "EXAMPLES:\n"
+        "Input: '- mother\\n- John\\n- car\\n- Paris\\n- doctor'\n"
+        'Output: {"relevant_nouns": [{"noun": "mother", "category": "family_member"}, {"noun": "doctor", "category": "role"}]}\n'
+        "\n"
+        "Input: '- tree\\n- husband\\n- office\\n- laptop\\n- sky'\n"
+        'Output: {"relevant_nouns": [{"noun": "husband", "category": "family_member"}]}\n'
+        "\n"
+        "Analyze each word independently. Do not look for narrative context."
+    )
+
     prompt = f"""
-    Analyze the following input and extract common nouns that fit the person-related categories.
+    Analyze the following input and extract ONLY common nouns that fit the person-related categories defined in the system message.
 
     Input:
     {text}
 
-    Return the result as structured JSON matching the schema provided. Only include items with confidence > 0.5.
+    Return the result as structured JSON matching the schema provided.
     """
 
     result = chat(
         prompt_or_messages=prompt,
-        system_message=SYSTEM_MESSAGE,
+        system_message=system_message,
         response_format=NounExtractionResult,
-        temperature=0.1,
+        temperature=0.1,  # Low temperature for consistent classification
         max_tokens=2048,
         client=client,
     )
@@ -97,7 +95,7 @@ def extract_person_relevant_nouns(text: str) -> NounExtractionResult:
 
 
 if __name__ == "__main__":
-    # Example usage with a mixed list of random words
+    # Example usage with a list of isolated words
     sample_text = """
     - mother
     - John
@@ -111,10 +109,6 @@ if __name__ == "__main__":
     - friend
     - sky
     - manager
-    - cloud
-    - wallet
-    - happiness
-    - dog
     """
 
     print("Filtering and categorizing nouns...\n")
@@ -122,6 +116,4 @@ if __name__ == "__main__":
 
     print("Relevant nouns:")
     for noun_info in result.relevant_nouns:
-        print(
-            f"  - {noun_info.noun} ({noun_info.category}) [Conf: {noun_info.confidence}]"
-        )
+        print(f"  - {noun_info.noun} ({noun_info.category})")
