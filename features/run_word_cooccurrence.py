@@ -5,6 +5,7 @@ import time
 from jet.adapters.turftopic.missav import get_missav_video_records_by_code
 from jet.file.utils import save_file
 from jet.wordnet.keywords.helpers import preprocess_texts
+from jet.wordnet.n_grams import count_ngrams_with_texts
 from jet.wordnet.word_cooccurrence import find_cooccurring_words
 
 
@@ -40,18 +41,21 @@ if __name__ == "__main__":
     preprocessed_texts = preprocess_texts(texts, ["NOUN"])
     step_start = log_step("Preprocess", step_start)
 
-    print(
-        "Finding cooccurring ngrams on preprocessed texts (max_cooccurrence_size=2)..."
+    print("Preprocessing texts & finding co-occurring words...")
+    ngrams_count = count_ngrams_with_texts(
+        texts=preprocessed_texts, min_words=1, min_count=10, max_words=3
     )
+    save_file(ngrams_count, f"{output_dir}/ngrams_count.json")
+
+    print("Finding cooccurring ngrams on preprocessed texts...")
     preprocessed_results = find_cooccurring_words(
         preprocessed_texts,
         min_docs=8,
         ngram_range=(1, 1),
-        max_cooccurrence_size=2,
         track_document_ids=True,
     )
-    save_file(preprocessed_results, f"{output_dir}/preprocessed_results_size_2.json")
-    step_start = log_step("Co-occurrence (max_cooccurrence_size=2)", step_start)
+    save_file(preprocessed_results, f"{output_dir}/preprocessed_results.json")
+    step_start = log_step("Co-occurrence", step_start)
 
     print(
         "Finding cooccurring ngrams on preprocessed texts (max_cooccurrence_size=3)..."
