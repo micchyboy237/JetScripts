@@ -100,16 +100,6 @@ def run_smart_hierarchy(
         nlp="en_core_web_sm",
         min_df=2,
         max_df=0.95,
-        exclude_ent_types={
-            "PERSON",
-            "DATE",
-            "TIME",
-            "PERCENT",
-            "MONEY",
-            "QUANTITY",
-            "ORDINAL",
-            "CARDINAL",
-        },
     )
 
     console.print("[bold cyan]--- Step 2: Fitting Root KeyNMF Model ---[/bold cyan]")
