@@ -97,18 +97,24 @@ def extract_person_relevant_nouns(text: str) -> NounExtractionResult:
 if __name__ == "__main__":
     # Example usage with a list of isolated words
     sample_text = """
-    - mother
-    - John
-    - car
-    - Paris
-    - doctor
-    - tree
     - husband
-    - office
-    - laptop
-    - friend
-    - sky
-    - manager
+    - one
+    - day
+    - woman
+    - one day
+    - married
+    - wife
+    - body
+    - beautiful
+    - time
+    - however
+    - mother
+    - man
+    - house
+    - life
+    - son
+    - married woman
+    - law
     """
 
     print("Filtering and categorizing nouns...\n")
