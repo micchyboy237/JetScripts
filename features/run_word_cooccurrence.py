@@ -18,11 +18,11 @@ if __name__ == "__main__":
     texts = [
         f"{v.title}\n{v.details}" for v in get_missav_video_records_by_code(code=[code])
     ]
-    preprocessed_texts = preprocess_texts(texts)
 
     results = find_cooccurring_words(texts, min_docs=5, ngram_range=(1, 1))
     save_file(results, f"{output_dir}/results.json")
 
+    preprocessed_texts = preprocess_texts(texts)
     preprocessed_results = find_cooccurring_words(
         preprocessed_texts, min_docs=5, ngram_range=(1, 1)
     )
