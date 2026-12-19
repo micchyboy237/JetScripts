@@ -12,7 +12,6 @@ except ImportError:
         "Warning: hdbscan not installed. Install via 'pip install hdbscan' for clustering."
     )
     hdbscan = None
-
 from jet.adapters.llama_cpp.classifiers.person_noun_extractor import (
     extract_person_relevant_nouns,
 )
@@ -30,17 +29,27 @@ def log_step(step_name: str, start_time: float) -> float:
 
 
 def build_document_noun_matrix(
-    texts: list[str], filtered_nouns: list[str]
+    preprocessed_texts: list[str], filtered_nouns: list[str]
 ) -> np.ndarray:
-    """Build a binary matrix where rows are docs and columns are filtered nouns."""
-    n_docs = len(texts)
+    """Build a binary matrix where rows are docs and columns are filtered nouns.
+
+    Uses token-based matching on preprocessed texts to ensure consistency
+    with how filtered_nouns were extracted.
+    """
+    n_docs = len(preprocessed_texts)
     n_nouns = len(filtered_nouns)
     matrix = np.zeros((n_docs, n_nouns), dtype=int)
 
-    for i, text in enumerate(texts):
-        text_lower = text.lower()
+    # Create a set for O(1) lookups
+    noun_set = set(n.lower() for n in filtered_nouns)
+
+    for i, text in enumerate(preprocessed_texts):
+        # Split preprocessed text into tokens (it's already cleaned/lowercased)
+        # Note: preprocessed_texts from helpers.py are space-separated strings of valid POS tags
+        tokens = set(text.split())
+
         for j, noun in enumerate(filtered_nouns):
-            if noun.lower() in text_lower:
+            if noun.lower() in tokens:
                 matrix[i, j] = 1
     return matrix
 
@@ -95,22 +104,17 @@ if __name__ == "__main__":
     save_file(person_relevant_nouns_result, f"{output_dir}/person_relevant_nouns.json")
     step_start = log_step("Person relevant nouns extraction", step_start)
 
-    # --- FILTERING STEPS ---
-
     print("Filtering person relevant nouns (excluding 'other' category)...")
     filtered_nouns = [
         noun.noun
         for noun in person_relevant_nouns_result.relevant_nouns
         if noun.category != "other"
     ]
-
-    # Identify "other" nouns for isolation
     other_nouns = [
         noun.noun
         for noun in person_relevant_nouns_result.relevant_nouns
         if noun.category == "other"
     ]
-
     print(
         f"Filtered {len(person_relevant_nouns_result.relevant_nouns)} nouns down to {len(filtered_nouns)} non-'other' nouns."
     )
@@ -145,14 +149,13 @@ if __name__ == "__main__":
     )
     step_start = log_step("Save filtered word co-occurrence", step_start)
 
-    # --- CONSOLIDATION & ISOLATION STEPS ---
-
     print("Consolidating filtered documents by noun...")
     noun_to_documents = defaultdict(list)
-    for i, text in enumerate(texts):
-        text_lower = text.lower()
+    # Use preprocessed_texts for consistent matching
+    for i, p_text in enumerate(preprocessed_texts):
+        p_tokens = set(p_text.split())
         found_nouns_in_doc = [
-            noun for noun in filtered_nouns if noun.lower() in text_lower
+            noun for noun in filtered_nouns if noun.lower() in p_tokens
         ]
         if found_nouns_in_doc:
             doc_info = {
@@ -160,7 +163,8 @@ if __name__ == "__main__":
                 "title": records[i].title
                 if hasattr(records[i], "title")
                 else f"Doc {i}",
-                "snippet": text[:200] + "...",
+                # Use raw text for snippet/full_text display, but match on preprocessed
+                "snippet": texts[i][:200] + "...",
                 "matched_nouns": found_nouns_in_doc,
             }
             for noun in found_nouns_in_doc:
@@ -170,12 +174,11 @@ if __name__ == "__main__":
     save_file(consolidated_documents, f"{output_dir}/filtered_documents.json")
     step_start = log_step("Save consolidated filtered documents", step_start)
 
-    # Isolate documents containing "other" nouns
     print("Isolating documents with 'other' category nouns...")
     other_noun_docs = []
-    for i, text in enumerate(texts):
-        text_lower = text.lower()
-        found_other = [n for n in other_nouns if n.lower() in text_lower]
+    for i, p_text in enumerate(preprocessed_texts):
+        p_tokens = set(p_text.split())
+        found_other = [n for n in other_nouns if n.lower() in p_tokens]
         if found_other:
             other_noun_docs.append(
                 {
@@ -184,43 +187,33 @@ if __name__ == "__main__":
                     if hasattr(records[i], "title")
                     else f"Doc {i}",
                     "other_nouns_found": found_other,
-                    "snippet": text[:200] + "...",
+                    "snippet": texts[i][:200] + "...",
                 }
             )
-
     save_file(other_noun_docs, f"{output_dir}/other_nouns_documents.json")
     print(f"Saved {len(other_noun_docs)} documents containing 'other' nouns.")
     step_start = log_step("Isolate other nouns", step_start)
 
-    # --- CLUSTERING STEPS ---
-
-    # Clustering Documents based on Shared Filtered Nouns
     if hdbscan and filtered_nouns:
         print("Clustering documents based on shared filtered nouns using HDBSCAN...")
+        # Pass preprocessed_texts here
+        doc_noun_matrix = build_document_noun_matrix(preprocessed_texts, filtered_nouns)
 
-        # 1. Build Feature Matrix (Strictly using filtered_nouns which excludes 'other')
-        doc_noun_matrix = build_document_noun_matrix(texts, filtered_nouns)
-
-        # 2. Apply HDBSCAN
         clusterer = hdbscan.HDBSCAN(
             min_cluster_size=3, metric="jaccard", cluster_selection_epsilon=0.1
         )
         cluster_labels = clusterer.fit_predict(doc_noun_matrix)
 
-        # 3. Organize Results
         label_to_indices = defaultdict(list)
         noise_indices = []
-
         for i, label in enumerate(cluster_labels):
             if label == -1:
                 noise_indices.append(i)
             else:
                 label_to_indices[label].append(i)
 
-        # --- SAVE NOISE DOCUMENTS ---
         noise_docs_data = []
         for i in noise_indices:
-            # Find which filtered nouns are in this specific noise document
             doc_nouns = [
                 n
                 for n in filtered_nouns
@@ -230,45 +223,35 @@ if __name__ == "__main__":
                 {
                     "index": i,
                     "filtered_nouns_found": doc_nouns,
-                    "full_text": texts[i],  # Full text includes title and details
+                    "full_text": texts[i],
                 }
             )
-
         save_file(noise_docs_data, f"{output_dir}/noise_documents.json")
         print(f"Saved {len(noise_indices)} noise documents to noise_documents.json")
 
-        # --- PREPARE CLUSTER DATA ---
         cluster_details = {}
         summary_insights = []
-
         for label, indices in label_to_indices.items():
             cluster_docs = []
             cluster_noun_counts = defaultdict(int)
-
             for i in indices:
-                # Find which filtered nouns are in this specific document
                 doc_nouns = [
                     n
                     for n in filtered_nouns
                     if doc_noun_matrix[i, filtered_nouns.index(n)] > 0
                 ]
-
-                # Include full text and remove separate title field
                 cluster_docs.append(
                     {
                         "index": i,
                         "doc_nouns": doc_nouns,
-                        "full_text": texts[i],  # Full text includes title and details
+                        "full_text": texts[i],
                     }
                 )
-
                 for noun in doc_nouns:
                     cluster_noun_counts[noun] += 1
 
-            # Determine "Shared Nouns" (Intersection)
             shared_nouns = []
             dominant_nouns = []
-
             if cluster_docs:
                 shared = set(cluster_docs[0]["doc_nouns"])
                 for doc in cluster_docs[1:]:
@@ -281,7 +264,6 @@ if __name__ == "__main__":
                     shared = {n for n, _ in sorted_nouns[:3]}
 
                 shared_nouns = list(shared)
-
                 dominant_nouns = list(
                     dict(
                         sorted(
@@ -291,7 +273,6 @@ if __name__ == "__main__":
                         )[:3]
                     ).keys()
                 )
-
                 if not dominant_nouns and cluster_docs[0]["doc_nouns"]:
                     dominant_nouns = [cluster_docs[0]["doc_nouns"][0]]
 
@@ -307,7 +288,6 @@ if __name__ == "__main__":
                 ),
                 "documents": cluster_docs,
             }
-
             summary_insights.append(
                 {
                     "cluster_id": cluster_id,
@@ -317,32 +297,24 @@ if __name__ == "__main__":
                 }
             )
 
-        # --- SAVE CLUSTER INFO (Metadata) ---
         cluster_info = {
             "algorithm": "HDBSCAN",
             "parameters": {"min_cluster_size": 3, "metric": "jaccard"},
         }
         save_file(cluster_info, f"{output_dir}/cluster_info.json")
 
-        # --- SAVE INDIVIDUAL CLUSTER FILES ---
         clusters_dir = os.path.join(output_dir, "document_clusters")
         os.makedirs(clusters_dir, exist_ok=True)
 
-        # Sort clusters by size descending
         sorted_clusters = sorted(
             cluster_details.items(), key=lambda x: x[1]["size"], reverse=True
         )
-
         for rank, (cluster_id, data) in enumerate(sorted_clusters, start=1):
-            # Filename format: 01_cluster0_size_174.json
             cluster_size = data["size"]
             filename = f"{rank:02d}_cluster{cluster_id}_size_{cluster_size}.json"
             filepath = os.path.join(clusters_dir, filename)
-
-            # Save the specific cluster data with full text
             save_file(data, filepath)
 
-        # --- SAVE SUMMARY OVERVIEW ---
         clustering_summary = {
             "total_documents": len(texts),
             "clustered_documents": sum(len(v) for v in label_to_indices.values()),
@@ -353,7 +325,6 @@ if __name__ == "__main__":
             ),
         }
         save_file(clustering_summary, f"{output_dir}/clustering_summary.json")
-
         print(
             f"Found {len(cluster_details)} clusters and {len(noise_indices)} noise documents."
         )
