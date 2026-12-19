@@ -207,17 +207,38 @@ if __name__ == "__main__":
         )
         cluster_labels = clusterer.fit_predict(doc_noun_matrix)
 
-        # 3. Organize Results and Calculate Insights
-        clusters = defaultdict(list)
-        noise_count = 0
-
-        # Map labels to indices for easier processing
+        # 3. Organize Results
         label_to_indices = defaultdict(list)
+        noise_indices = []
+
         for i, label in enumerate(cluster_labels):
             if label == -1:
-                noise_count += 1
+                noise_indices.append(i)
             else:
                 label_to_indices[label].append(i)
+
+        # --- SAVE NOISE DOCUMENTS ---
+        noise_docs_data = []
+        for i in noise_indices:
+            # Find which filtered nouns are in this specific noise document
+            doc_nouns = [
+                n
+                for n in filtered_nouns
+                if doc_noun_matrix[i, filtered_nouns.index(n)] > 0
+            ]
+            noise_docs_data.append(
+                {
+                    "index": i,
+                    "title": records[i].title
+                    if hasattr(records[i], "title")
+                    else f"Doc {i}",
+                    "filtered_nouns_found": doc_nouns,
+                    "snippet": texts[i][:200] + "...",
+                }
+            )
+
+        save_file(noise_docs_data, f"{output_dir}/noise_documents.json")
+        print(f"Saved {len(noise_indices)} noise documents to noise_documents.json")
 
         cluster_details = {}
         summary_insights = []
@@ -244,21 +265,18 @@ if __name__ == "__main__":
                     }
                 )
 
-                # Count noun frequencies within this cluster
                 for noun in doc_nouns:
                     cluster_noun_counts[noun] += 1
 
-            # Determine "Shared Nouns" (Intersection): Nouns present in EVERY document of the cluster
+            # Determine "Shared Nouns" (Intersection)
             shared_nouns = []
             dominant_nouns = []
 
             if cluster_docs:
-                # Start with the nouns from the first doc
                 shared = set(cluster_docs[0]["doc_nouns"])
                 for doc in cluster_docs[1:]:
                     shared.intersection_update(doc["doc_nouns"])
 
-                # If intersection is empty, fallback to the most frequent nouns (Top 3)
                 if not shared and cluster_noun_counts:
                     sorted_nouns = sorted(
                         cluster_noun_counts.items(), key=lambda x: x[1], reverse=True
@@ -267,7 +285,6 @@ if __name__ == "__main__":
 
                 shared_nouns = list(shared)
 
-                # Ensure dominant nouns are never empty
                 dominant_nouns = list(
                     dict(
                         sorted(
@@ -278,7 +295,6 @@ if __name__ == "__main__":
                     ).keys()
                 )
 
-                # Last resort fallback if counts are somehow zero but docs exist
                 if not dominant_nouns and cluster_docs[0]["doc_nouns"]:
                     dominant_nouns = [cluster_docs[0]["doc_nouns"][0]]
 
@@ -294,7 +310,6 @@ if __name__ == "__main__":
                 "documents": cluster_docs,
             }
 
-            # Add to summary insights
             summary_insights.append(
                 {
                     "cluster_id": cluster_id,
@@ -316,7 +331,7 @@ if __name__ == "__main__":
         clustering_summary = {
             "total_documents": len(texts),
             "clustered_documents": sum(len(v) for v in label_to_indices.values()),
-            "noise_documents": noise_count,
+            "noise_documents": len(noise_indices),
             "num_clusters": len(cluster_details),
             "cluster_overview": sorted(
                 summary_insights, key=lambda x: x["size"], reverse=True
@@ -325,7 +340,7 @@ if __name__ == "__main__":
         save_file(clustering_summary, f"{output_dir}/clustering_summary.json")
 
         print(
-            f"Found {len(cluster_details)} clusters and {noise_count} noise documents."
+            f"Found {len(cluster_details)} clusters and {len(noise_indices)} noise documents."
         )
         step_start = log_step("Document Clustering & Summary", step_start)
     else:
