@@ -67,47 +67,55 @@ if __name__ == "__main__":
     print("Extracting up to 50 person relevant nouns...")
     limit = 50
     high_occurring_words = [o["ngram"] for o in ngrams_count[:limit]]
-    person_relevant_nouns = extract_person_relevant_nouns(high_occurring_words)
-    save_file(person_relevant_nouns, f"{output_dir}/person_relevant_nouns.json")
+    person_relevant_nouns_result = extract_person_relevant_nouns(high_occurring_words)
+    save_file(person_relevant_nouns_result, f"{output_dir}/person_relevant_nouns.json")
     step_start = log_step("Person relevant nouns extraction", step_start)
 
-    # Using vectorizer
-    # vectorizer = EntityFreeVectorizer(
-    # nlp="en_core_web_sm", min_df=5, include_pos={"NOUN"}
-    # )
+    # Add new steps here
 
-    # Fit vocabulary and transform documents into a sparse document-term matrix
-    # print(f"Fitting {len(texts)} docs...")
-    # X = vectorizer.fit_transform(texts)
-    # step_start = log_step("Fit & transform matrix", step_start)
+    print("Filtering person relevant nouns (excluding 'other' category)...")
+    filtered_nouns = [
+        noun.noun
+        for noun in person_relevant_nouns_result.relevant_nouns
+        if noun.category != "other"
+    ]
+    print(
+        f"Filtered {len(person_relevant_nouns_result.relevant_nouns)} nouns down to {len(filtered_nouns)} non-'other' nouns."
+    )
 
-    # print("Extracting vocabulary, dense counts, and saving...")
-    # vectorized_vocab = vectorizer.get_feature_names_out()
-    # vectorized_dense_counts = X.toarray()
+    # Save filtered n-grams
+    filtered_n_grams_data = {
+        "filtered_nouns": filtered_nouns,
+        "original_count": len(person_relevant_nouns_result.relevant_nouns),
+        "filtered_count": len(filtered_nouns),
+        "excluded_categories": ["other"],
+    }
+    save_file(filtered_n_grams_data, f"{output_dir}/filtered_n_grams.json")
+    step_start = log_step("Save filtered n-grams", step_start)
 
-    # print("Matrix shape:", X.shape)  # (n_docs, n_features)
-    # print(f"Vocabulary: {len(vectorized_vocab)}")
-    # print(f"Dense counts: {len(vectorized_dense_counts)}")
+    print("Computing filtered word co-occurrences...")
+    # Filter co-occurrences to only include those containing filtered nouns
+    filtered_cooccurrences = []
+    for item in word_cooccurrences:
+        # Check if any ngram in the co-occurrence contains a filtered noun
+        has_filtered_noun = any(
+            any(noun in ngram for noun in filtered_nouns) for ngram in item["ngrams"]
+        )
+        if has_filtered_noun:
+            filtered_cooccurrences.append(item)
 
-    # save_file(vectorized_vocab, f"{output_dir}/vectorized_vocab.json")
-    # save_file(vectorized_dense_counts, f"{output_dir}/vectorized_dense_counts.json")
-    # step_start = log_step("Vocabulary & dense counts export", step_start)
-
-    # Generate joined tokens per doc
-    # print("Tokenizing & computing co-occurring words...")
-    # vectorized_texts = [
-    #     " ".join(vectorizer.flexible_tokenize(doc))
-    #     for doc in tqdm(texts, desc="Vectorizing texts", unit="doc")
-    # ]
-    # print("Finding cooccurring ngrams on vectorized texts...")
-    # vectorized_results = find_cooccurring_words(
-    #     vectorized_texts,
-    #     min_docs=8,
-    #     ngram_range=(1, 1),
-    #     max_cooccurrence_size=3,
-    #     track_document_ids=True,
-    # )
-    # save_file(vectorized_results, f"{output_dir}/vectorized_results.json")
-    # step_start = log_step("Tokenize & vectorized co-occurrence", step_start)
+    filtered_cooccurrence_data = {
+        "filtered_cooccurrences": filtered_cooccurrences,
+        "metadata": {
+            "total_original_cooccurrences": len(word_cooccurrences),
+            "total_filtered_cooccurrences": len(filtered_cooccurrences),
+            "filtered_nouns_used": filtered_nouns,
+            "filter_criteria": "category != 'other'",
+        },
+    }
+    save_file(
+        filtered_cooccurrence_data, f"{output_dir}/filtered_word_cooccurrence.json"
+    )
+    step_start = log_step("Save filtered word co-occurrence", step_start)
 
     print(f"All steps complete in {time.perf_counter() - script_start:.2f}s.")
