@@ -15,7 +15,7 @@ except ImportError:
 from jet.adapters.llama_cpp.classifiers.person_noun_extractor import (
     extract_person_relevant_nouns,
 )
-from jet.adapters.llama_cpp.config import EMBED_MODEL
+from jet.adapters.llama_cpp.config import EMBED_MODEL_LG
 from jet.adapters.llama_cpp.similarity_utils import find_similar_words_accurate
 from jet.adapters.turftopic.missav import get_missav_video_records_by_code
 from jet.file.utils import save_file
@@ -157,7 +157,7 @@ if __name__ == "__main__":
         base_words=[o["ngram"] for o in ngrams_count],
         top_n=5,
         threshold=0.4,
-        model_name=EMBED_MODEL,
+        model_name=EMBED_MODEL_LG,
     )
     save_file(filtered_nouns_similarity, f"{output_dir}/filtered_nouns_similarity.json")
     step_start = log_step("Filtered nouns similarity", step_start)
