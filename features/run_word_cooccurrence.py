@@ -163,8 +163,8 @@ if __name__ == "__main__":
                 "title": records[i].title
                 if hasattr(records[i], "title")
                 else f"Doc {i}",
-                # Use raw text for snippet/full_text display, but match on preprocessed
-                "snippet": texts[i][:200] + "...",
+                "full_text": texts[i],
+                "preprocessed_text": preprocessed_texts[i],
                 "matched_nouns": found_nouns_in_doc,
             }
             for noun in found_nouns_in_doc:
@@ -186,8 +186,9 @@ if __name__ == "__main__":
                     "title": records[i].title
                     if hasattr(records[i], "title")
                     else f"Doc {i}",
+                    "full_text": texts[i],
+                    "preprocessed_text": preprocessed_texts[i],
                     "other_nouns_found": found_other,
-                    "snippet": texts[i][:200] + "...",
                 }
             )
     save_file(other_noun_docs, f"{output_dir}/other_nouns_documents.json")
@@ -224,6 +225,7 @@ if __name__ == "__main__":
                     "index": i,
                     "filtered_nouns_found": doc_nouns,
                     "full_text": texts[i],
+                    "preprocessed_text": preprocessed_texts[i],
                 }
             )
         save_file(noise_docs_data, f"{output_dir}/noise_documents.json")
@@ -245,6 +247,7 @@ if __name__ == "__main__":
                         "index": i,
                         "doc_nouns": doc_nouns,
                         "full_text": texts[i],
+                        "preprocessed_text": preprocessed_texts[i],
                     }
                 )
                 for noun in doc_nouns:
