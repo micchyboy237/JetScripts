@@ -103,9 +103,18 @@ if __name__ == "__main__":
         for noun in person_relevant_nouns_result.relevant_nouns
         if noun.category != "other"
     ]
+
+    # Identify "other" nouns for isolation
+    other_nouns = [
+        noun.noun
+        for noun in person_relevant_nouns_result.relevant_nouns
+        if noun.category == "other"
+    ]
+
     print(
         f"Filtered {len(person_relevant_nouns_result.relevant_nouns)} nouns down to {len(filtered_nouns)} non-'other' nouns."
     )
+    print(f"Identified {len(other_nouns)} 'other' category nouns for isolation.")
 
     filtered_n_grams_data = {
         "filtered_nouns": filtered_nouns,
@@ -136,7 +145,7 @@ if __name__ == "__main__":
     )
     step_start = log_step("Save filtered word co-occurrence", step_start)
 
-    # --- CONSOLIDATION & CLUSTERING STEPS ---
+    # --- CONSOLIDATION & ISOLATION STEPS ---
 
     print("Consolidating filtered documents by noun...")
     noun_to_documents = defaultdict(list)
@@ -161,11 +170,35 @@ if __name__ == "__main__":
     save_file(consolidated_documents, f"{output_dir}/filtered_documents.json")
     step_start = log_step("Save consolidated filtered documents", step_start)
 
+    # Isolate documents containing "other" nouns
+    print("Isolating documents with 'other' category nouns...")
+    other_noun_docs = []
+    for i, text in enumerate(texts):
+        text_lower = text.lower()
+        found_other = [n for n in other_nouns if n.lower() in text_lower]
+        if found_other:
+            other_noun_docs.append(
+                {
+                    "index": i,
+                    "title": records[i].title
+                    if hasattr(records[i], "title")
+                    else f"Doc {i}",
+                    "other_nouns_found": found_other,
+                    "snippet": text[:200] + "...",
+                }
+            )
+
+    save_file(other_noun_docs, f"{output_dir}/other_nouns_documents.json")
+    print(f"Saved {len(other_noun_docs)} documents containing 'other' nouns.")
+    step_start = log_step("Isolate other nouns", step_start)
+
+    # --- CLUSTERING STEPS ---
+
     # Clustering Documents based on Shared Filtered Nouns
     if hdbscan and filtered_nouns:
         print("Clustering documents based on shared filtered nouns using HDBSCAN...")
 
-        # 1. Build Feature Matrix
+        # 1. Build Feature Matrix (Strictly using filtered_nouns which excludes 'other')
         doc_noun_matrix = build_document_noun_matrix(texts, filtered_nouns)
 
         # 2. Apply HDBSCAN
@@ -217,6 +250,8 @@ if __name__ == "__main__":
 
             # Determine "Shared Nouns" (Intersection): Nouns present in EVERY document of the cluster
             shared_nouns = []
+            dominant_nouns = []
+
             if cluster_docs:
                 # Start with the nouns from the first doc
                 shared = set(cluster_docs[0]["doc_nouns"])
@@ -231,6 +266,21 @@ if __name__ == "__main__":
                     shared = {n for n, _ in sorted_nouns[:3]}
 
                 shared_nouns = list(shared)
+
+                # Ensure dominant nouns are never empty
+                dominant_nouns = list(
+                    dict(
+                        sorted(
+                            cluster_noun_counts.items(),
+                            key=lambda x: x[1],
+                            reverse=True,
+                        )[:3]
+                    ).keys()
+                )
+
+                # Last resort fallback if counts are somehow zero but docs exist
+                if not dominant_nouns and cluster_docs[0]["doc_nouns"]:
+                    dominant_nouns = [cluster_docs[0]["doc_nouns"][0]]
 
             cluster_id = str(label)
             cluster_details[cluster_id] = {
@@ -250,15 +300,7 @@ if __name__ == "__main__":
                     "cluster_id": cluster_id,
                     "size": len(indices),
                     "shared_nouns": shared_nouns,
-                    "dominant_nouns": list(
-                        dict(
-                            sorted(
-                                cluster_noun_counts.items(),
-                                key=lambda x: x[1],
-                                reverse=True,
-                            )[:3]
-                        ).keys()
-                    ),
+                    "dominant_nouns": dominant_nouns,
                 }
             )
 
