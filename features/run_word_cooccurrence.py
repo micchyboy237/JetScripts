@@ -15,6 +15,8 @@ except ImportError:
 from jet.adapters.llama_cpp.classifiers.person_noun_extractor import (
     extract_person_relevant_nouns,
 )
+from jet.adapters.llama_cpp.config import EMBED_MODEL
+from jet.adapters.llama_cpp.similarity_utils import find_similar_words_accurate
 from jet.adapters.turftopic.missav import get_missav_video_records_by_code
 from jet.file.utils import save_file
 from jet.wordnet.keywords.helpers import preprocess_texts
@@ -97,7 +99,7 @@ if __name__ == "__main__":
     save_file(word_cooccurrences, f"{output_dir}/word_cooccurrences.json")
     step_start = log_step("Co-occurrence", step_start)
 
-    print("Extracting up to 50 person relevant nouns...")
+    print("Extracting person relevant nouns...")
     limit = 50
     high_occurring_words = [o["ngram"] for o in ngrams_count[:limit]]
     person_relevant_nouns_result = extract_person_relevant_nouns(high_occurring_words)
@@ -148,6 +150,17 @@ if __name__ == "__main__":
         filtered_cooccurrence_data, f"{output_dir}/filtered_word_cooccurrence.json"
     )
     step_start = log_step("Save filtered word co-occurrence", step_start)
+
+    print("Finding similar words for filtered nouns...")
+    filtered_nouns_similarity = find_similar_words_accurate(
+        input_words=filtered_nouns,
+        base_words=[o["ngram"] for o in ngrams_count],
+        top_n=5,
+        threshold=0.4,
+        model_name=EMBED_MODEL,
+    )
+    save_file(filtered_nouns_similarity, f"{output_dir}/filtered_nouns_similarity.json")
+    step_start = log_step("Filtered nouns similarity", step_start)
 
     print("Consolidating filtered documents by noun...")
     noun_to_documents = defaultdict(list)
