@@ -2,6 +2,9 @@ import os
 import shutil
 import time
 
+from jet.adapters.llama_cpp.classifiers.person_noun_extractor import (
+    extract_person_relevant_nouns,
+)
 from jet.adapters.turftopic.missav import get_missav_video_records_by_code
 from jet.file.utils import save_file
 from jet.wordnet.keywords.helpers import preprocess_texts
@@ -46,21 +49,27 @@ if __name__ == "__main__":
         texts=preprocessed_texts,
         min_words=1,
         min_count=10,
-        max_words=3,
         include_percentage=True,
     )
     save_file(ngrams_count, f"{output_dir}/ngrams_count.json")
     step_start = log_step("Ngrams counting", step_start)
 
     print("Finding cooccurring ngrams on preprocessed texts...")
-    preprocessed_results = find_cooccurring_words(
+    word_cooccurrences = find_cooccurring_words(
         preprocessed_texts,
         min_docs=8,
         ngram_range=(1, 1),
         track_document_ids=True,
     )
-    save_file(preprocessed_results, f"{output_dir}/preprocessed_results.json")
+    save_file(word_cooccurrences, f"{output_dir}/word_cooccurrences.json")
     step_start = log_step("Co-occurrence", step_start)
+
+    print("Extracting up to 50 person relevant nouns...")
+    limit = 50
+    high_occurring_words = [o["ngram"] for o in ngrams_count[:limit]]
+    person_relevant_nouns = extract_person_relevant_nouns(high_occurring_words)
+    save_file(person_relevant_nouns, f"{output_dir}/person_relevant_nouns.json")
+    step_start = log_step("Person relevant nouns extraction", step_start)
 
     # Using vectorizer
     # vectorizer = EntityFreeVectorizer(
