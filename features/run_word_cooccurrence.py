@@ -338,8 +338,9 @@ if __name__ == "__main__":
         )
 
         for rank, (cluster_id, data) in enumerate(sorted_clusters, start=1):
-            # Filename format: 01_cluster_17.json
-            filename = f"{rank:02d}_cluster_{cluster_id}.json"
+            # Filename format: 01_cluster0_size_174.json
+            cluster_size = data["size"]
+            filename = f"{rank:02d}_cluster{cluster_id}_size_{cluster_size}.json"
             filepath = os.path.join(clusters_dir, filename)
 
             # Save the specific cluster data
