@@ -229,11 +229,8 @@ if __name__ == "__main__":
             noise_docs_data.append(
                 {
                     "index": i,
-                    "title": records[i].title
-                    if hasattr(records[i], "title")
-                    else f"Doc {i}",
                     "filtered_nouns_found": doc_nouns,
-                    "snippet": texts[i][:200] + "...",
+                    "full_text": texts[i],  # Full text includes title and details
                 }
             )
 
@@ -256,13 +253,12 @@ if __name__ == "__main__":
                     if doc_noun_matrix[i, filtered_nouns.index(n)] > 0
                 ]
 
+                # Include full text and remove separate title field
                 cluster_docs.append(
                     {
                         "index": i,
-                        "title": records[i].title
-                        if hasattr(records[i], "title")
-                        else f"Doc {i}",
                         "doc_nouns": doc_nouns,
+                        "full_text": texts[i],  # Full text includes title and details
                     }
                 )
 
@@ -343,7 +339,7 @@ if __name__ == "__main__":
             filename = f"{rank:02d}_cluster{cluster_id}_size_{cluster_size}.json"
             filepath = os.path.join(clusters_dir, filename)
 
-            # Save the specific cluster data
+            # Save the specific cluster data with full text
             save_file(data, filepath)
 
         # --- SAVE SUMMARY OVERVIEW ---
