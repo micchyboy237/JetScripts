@@ -169,8 +169,6 @@ if __name__ == "__main__":
         doc_noun_matrix = build_document_noun_matrix(texts, filtered_nouns)
 
         # 2. Apply HDBSCAN
-        # min_cluster_size: Minimum number of documents to form a cluster
-        # metric: 'jaccard' is good for binary presence/absence data
         clusterer = hdbscan.HDBSCAN(
             min_cluster_size=3, metric="jaccard", cluster_selection_epsilon=0.1
         )
@@ -188,7 +186,8 @@ if __name__ == "__main__":
             else:
                 label_to_indices[label].append(i)
 
-        cluster_summary = {}
+        cluster_details = {}
+        summary_insights = []
 
         for label, indices in label_to_indices.items():
             cluster_docs = []
@@ -217,6 +216,7 @@ if __name__ == "__main__":
                     cluster_noun_counts[noun] += 1
 
             # Determine "Shared Nouns" (Intersection): Nouns present in EVERY document of the cluster
+            shared_nouns = []
             if cluster_docs:
                 # Start with the nouns from the first doc
                 shared = set(cluster_docs[0]["doc_nouns"])
@@ -230,35 +230,60 @@ if __name__ == "__main__":
                     )
                     shared = {n for n, _ in sorted_nouns[:3]}
 
-                cluster_summary[str(label)] = {
-                    "size": len(indices),
-                    "shared_nouns": list(shared),
-                    "top_nouns_by_frequency": dict(
-                        sorted(
-                            cluster_noun_counts.items(),
-                            key=lambda x: x[1],
-                            reverse=True,
-                        )[:5]
-                    ),
-                    "documents": cluster_docs,
-                }
+                shared_nouns = list(shared)
 
+            cluster_id = str(label)
+            cluster_details[cluster_id] = {
+                "size": len(indices),
+                "shared_nouns": shared_nouns,
+                "top_nouns_by_frequency": dict(
+                    sorted(
+                        cluster_noun_counts.items(), key=lambda x: x[1], reverse=True
+                    )[:5]
+                ),
+                "documents": cluster_docs,
+            }
+
+            # Add to summary insights
+            summary_insights.append(
+                {
+                    "cluster_id": cluster_id,
+                    "size": len(indices),
+                    "shared_nouns": shared_nouns,
+                    "dominant_nouns": list(
+                        dict(
+                            sorted(
+                                cluster_noun_counts.items(),
+                                key=lambda x: x[1],
+                                reverse=True,
+                            )[:3]
+                        ).keys()
+                    ),
+                }
+            )
+
+        # Save Detailed Clusters
         final_clustering_data = {
             "algorithm": "HDBSCAN",
             "parameters": {"min_cluster_size": 3, "metric": "jaccard"},
-            "summary": {
-                "total_documents": len(texts),
-                "clustered_documents": sum(len(v) for v in label_to_indices.values()),
-                "noise_documents": noise_count,
-                "num_clusters": len(cluster_summary),
-                "cluster_details": cluster_summary,
-            },
-            "clusters": cluster_summary,
+            "clusters": cluster_details,
         }
-
         save_file(final_clustering_data, f"{output_dir}/document_clusters.json")
+
+        # Save Summary Overview
+        clustering_summary = {
+            "total_documents": len(texts),
+            "clustered_documents": sum(len(v) for v in label_to_indices.values()),
+            "noise_documents": noise_count,
+            "num_clusters": len(cluster_details),
+            "cluster_overview": sorted(
+                summary_insights, key=lambda x: x["size"], reverse=True
+            ),
+        }
+        save_file(clustering_summary, f"{output_dir}/clustering_summary.json")
+
         print(
-            f"Found {len(cluster_summary)} clusters and {noise_count} noise documents."
+            f"Found {len(cluster_details)} clusters and {noise_count} noise documents."
         )
         step_start = log_step("Document Clustering & Summary", step_start)
     else:
