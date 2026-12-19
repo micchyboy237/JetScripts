@@ -3,6 +3,16 @@ import shutil
 import time
 from collections import defaultdict
 
+import numpy as np
+
+try:
+    import hdbscan
+except ImportError:
+    print(
+        "Warning: hdbscan not installed. Install via 'pip install hdbscan' for clustering."
+    )
+    hdbscan = None
+
 from jet.adapters.llama_cpp.classifiers.person_noun_extractor import (
     extract_person_relevant_nouns,
 )
@@ -17,6 +27,22 @@ def log_step(step_name: str, start_time: float) -> float:
     now = time.perf_counter()
     print(f"[{step_name}] Done in {now - start_time:.2f}s")
     return now
+
+
+def build_document_noun_matrix(
+    texts: list[str], filtered_nouns: list[str]
+) -> np.ndarray:
+    """Build a binary matrix where rows are docs and columns are filtered nouns."""
+    n_docs = len(texts)
+    n_nouns = len(filtered_nouns)
+    matrix = np.zeros((n_docs, n_nouns), dtype=int)
+
+    for i, text in enumerate(texts):
+        text_lower = text.lower()
+        for j, noun in enumerate(filtered_nouns):
+            if noun.lower() in text_lower:
+                matrix[i, j] = 1
+    return matrix
 
 
 if __name__ == "__main__":
@@ -39,7 +65,6 @@ if __name__ == "__main__":
     step_start = log_step("Fetch records", step_start)
 
     print("Preprocessing texts...")
-    # Preprocess specifically for NOUNs to help with extraction and co-occurrence
     preprocessed_texts = preprocess_texts(texts, ["NOUN"])
     step_start = log_step("Preprocess", step_start)
 
@@ -70,7 +95,7 @@ if __name__ == "__main__":
     save_file(person_relevant_nouns_result, f"{output_dir}/person_relevant_nouns.json")
     step_start = log_step("Person relevant nouns extraction", step_start)
 
-    # --- NEW STEPS START HERE ---
+    # --- FILTERING STEPS ---
 
     print("Filtering person relevant nouns (excluding 'other' category)...")
     filtered_nouns = [
@@ -82,18 +107,15 @@ if __name__ == "__main__":
         f"Filtered {len(person_relevant_nouns_result.relevant_nouns)} nouns down to {len(filtered_nouns)} non-'other' nouns."
     )
 
-    # Save filtered n-grams
     filtered_n_grams_data = {
         "filtered_nouns": filtered_nouns,
         "original_count": len(person_relevant_nouns_result.relevant_nouns),
         "filtered_count": len(filtered_nouns),
-        "excluded_categories": ["other"],
     }
     save_file(filtered_n_grams_data, f"{output_dir}/filtered_n_grams.json")
     step_start = log_step("Save filtered n-grams", step_start)
 
     print("Computing filtered word co-occurrences...")
-    # Filter co-occurrences to only include those containing filtered nouns
     filtered_cooccurrences = []
     for item in word_cooccurrences:
         has_filtered_noun = any(
@@ -105,10 +127,8 @@ if __name__ == "__main__":
     filtered_cooccurrence_data = {
         "filtered_cooccurrences": filtered_cooccurrences,
         "metadata": {
-            "total_original_cooccurrences": len(word_cooccurrences),
-            "total_filtered_cooccurrences": len(filtered_cooccurrences),
-            "filtered_nouns_used": filtered_nouns,
-            "filter_criteria": "category != 'other'",
+            "total_original": len(word_cooccurrences),
+            "total_filtered": len(filtered_cooccurrences),
         },
     }
     save_file(
@@ -116,52 +136,132 @@ if __name__ == "__main__":
     )
     step_start = log_step("Save filtered word co-occurrence", step_start)
 
+    # --- CONSOLIDATION & CLUSTERING STEPS ---
+
     print("Consolidating filtered documents by noun...")
-    # Map each filtered noun to the documents it appears in
     noun_to_documents = defaultdict(list)
-
     for i, text in enumerate(texts):
-        # Use lower case for case-insensitive matching
         text_lower = text.lower()
-        found_nouns_in_doc = []
-
-        for noun in filtered_nouns:
-            if noun.lower() in text_lower:
-                found_nouns_in_doc.append(noun)
-
-        # If any filtered noun was found in this document, add the document to those nouns' lists
+        found_nouns_in_doc = [
+            noun for noun in filtered_nouns if noun.lower() in text_lower
+        ]
         if found_nouns_in_doc:
             doc_info = {
                 "index": i,
                 "title": records[i].title
                 if hasattr(records[i], "title")
                 else f"Doc {i}",
-                "snippet": text[:200] + "..." if len(text) > 200 else text,
+                "snippet": text[:200] + "...",
                 "matched_nouns": found_nouns_in_doc,
             }
             for noun in found_nouns_in_doc:
                 noun_to_documents[noun].append(doc_info)
 
-    # Convert defaultdict to regular dict for JSON serialization
     consolidated_documents = {noun: docs for noun, docs in noun_to_documents.items()}
-
-    consolidation_metadata = {
-        "total_documents_scanned": len(texts),
-        "documents_with_matches": sum(
-            1 for docs in noun_to_documents.values() for _ in docs
-        ),  # Note: this counts doc-noun pairs, not unique docs
-        "unique_documents_with_matches": len(
-            set(doc["index"] for docs in noun_to_documents.values() for doc in docs)
-        ),
-        "filtered_nouns_found_in_docs": list(consolidated_documents.keys()),
-    }
-
-    final_consolidated_data = {
-        "metadata": consolidation_metadata,
-        "noun_groups": consolidated_documents,
-    }
-
-    save_file(final_consolidated_data, f"{output_dir}/filtered_documents.json")
+    save_file(consolidated_documents, f"{output_dir}/filtered_documents.json")
     step_start = log_step("Save consolidated filtered documents", step_start)
+
+    # Clustering Documents based on Shared Filtered Nouns
+    if hdbscan and filtered_nouns:
+        print("Clustering documents based on shared filtered nouns using HDBSCAN...")
+
+        # 1. Build Feature Matrix
+        doc_noun_matrix = build_document_noun_matrix(texts, filtered_nouns)
+
+        # 2. Apply HDBSCAN
+        # min_cluster_size: Minimum number of documents to form a cluster
+        # metric: 'jaccard' is good for binary presence/absence data
+        clusterer = hdbscan.HDBSCAN(
+            min_cluster_size=3, metric="jaccard", cluster_selection_epsilon=0.1
+        )
+        cluster_labels = clusterer.fit_predict(doc_noun_matrix)
+
+        # 3. Organize Results and Calculate Insights
+        clusters = defaultdict(list)
+        noise_count = 0
+
+        # Map labels to indices for easier processing
+        label_to_indices = defaultdict(list)
+        for i, label in enumerate(cluster_labels):
+            if label == -1:
+                noise_count += 1
+            else:
+                label_to_indices[label].append(i)
+
+        cluster_summary = {}
+
+        for label, indices in label_to_indices.items():
+            cluster_docs = []
+            cluster_noun_counts = defaultdict(int)
+
+            for i in indices:
+                # Find which filtered nouns are in this specific document
+                doc_nouns = [
+                    n
+                    for n in filtered_nouns
+                    if doc_noun_matrix[i, filtered_nouns.index(n)] > 0
+                ]
+
+                cluster_docs.append(
+                    {
+                        "index": i,
+                        "title": records[i].title
+                        if hasattr(records[i], "title")
+                        else f"Doc {i}",
+                        "doc_nouns": doc_nouns,
+                    }
+                )
+
+                # Count noun frequencies within this cluster
+                for noun in doc_nouns:
+                    cluster_noun_counts[noun] += 1
+
+            # Determine "Shared Nouns" (Intersection): Nouns present in EVERY document of the cluster
+            if cluster_docs:
+                # Start with the nouns from the first doc
+                shared = set(cluster_docs[0]["doc_nouns"])
+                for doc in cluster_docs[1:]:
+                    shared.intersection_update(doc["doc_nouns"])
+
+                # If intersection is empty, fallback to the most frequent nouns (Top 3)
+                if not shared and cluster_noun_counts:
+                    sorted_nouns = sorted(
+                        cluster_noun_counts.items(), key=lambda x: x[1], reverse=True
+                    )
+                    shared = {n for n, _ in sorted_nouns[:3]}
+
+                cluster_summary[str(label)] = {
+                    "size": len(indices),
+                    "shared_nouns": list(shared),
+                    "top_nouns_by_frequency": dict(
+                        sorted(
+                            cluster_noun_counts.items(),
+                            key=lambda x: x[1],
+                            reverse=True,
+                        )[:5]
+                    ),
+                    "documents": cluster_docs,
+                }
+
+        final_clustering_data = {
+            "algorithm": "HDBSCAN",
+            "parameters": {"min_cluster_size": 3, "metric": "jaccard"},
+            "summary": {
+                "total_documents": len(texts),
+                "clustered_documents": sum(len(v) for v in label_to_indices.values()),
+                "noise_documents": noise_count,
+                "num_clusters": len(cluster_summary),
+                "cluster_details": cluster_summary,
+            },
+            "clusters": cluster_summary,
+        }
+
+        save_file(final_clustering_data, f"{output_dir}/document_clusters.json")
+        print(
+            f"Found {len(cluster_summary)} clusters and {noise_count} noise documents."
+        )
+        step_start = log_step("Document Clustering & Summary", step_start)
+    else:
+        print("Skipping clustering: hdbscan not installed or no filtered nouns found.")
 
     print(f"All steps complete in {time.perf_counter() - script_start:.2f}s.")
