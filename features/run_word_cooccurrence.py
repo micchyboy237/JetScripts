@@ -240,6 +240,7 @@ if __name__ == "__main__":
         save_file(noise_docs_data, f"{output_dir}/noise_documents.json")
         print(f"Saved {len(noise_indices)} noise documents to noise_documents.json")
 
+        # --- PREPARE CLUSTER DATA ---
         cluster_details = {}
         summary_insights = []
 
@@ -302,6 +303,7 @@ if __name__ == "__main__":
             cluster_details[cluster_id] = {
                 "size": len(indices),
                 "shared_nouns": shared_nouns,
+                "dominant_nouns": dominant_nouns,
                 "top_nouns_by_frequency": dict(
                     sorted(
                         cluster_noun_counts.items(), key=lambda x: x[1], reverse=True
@@ -319,15 +321,31 @@ if __name__ == "__main__":
                 }
             )
 
-        # Save Detailed Clusters
-        final_clustering_data = {
+        # --- SAVE CLUSTER INFO (Metadata) ---
+        cluster_info = {
             "algorithm": "HDBSCAN",
             "parameters": {"min_cluster_size": 3, "metric": "jaccard"},
-            "clusters": cluster_details,
         }
-        save_file(final_clustering_data, f"{output_dir}/document_clusters.json")
+        save_file(cluster_info, f"{output_dir}/cluster_info.json")
 
-        # Save Summary Overview
+        # --- SAVE INDIVIDUAL CLUSTER FILES ---
+        clusters_dir = os.path.join(output_dir, "document_clusters")
+        os.makedirs(clusters_dir, exist_ok=True)
+
+        # Sort clusters by size descending
+        sorted_clusters = sorted(
+            cluster_details.items(), key=lambda x: x[1]["size"], reverse=True
+        )
+
+        for rank, (cluster_id, data) in enumerate(sorted_clusters, start=1):
+            # Filename format: 01_cluster_17.json
+            filename = f"{rank:02d}_cluster_{cluster_id}.json"
+            filepath = os.path.join(clusters_dir, filename)
+
+            # Save the specific cluster data
+            save_file(data, filepath)
+
+        # --- SAVE SUMMARY OVERVIEW ---
         clustering_summary = {
             "total_documents": len(texts),
             "clustered_documents": sum(len(v) for v in label_to_indices.values()),
@@ -342,6 +360,7 @@ if __name__ == "__main__":
         print(
             f"Found {len(cluster_details)} clusters and {len(noise_indices)} noise documents."
         )
+        print(f"Individual cluster files saved to: {clusters_dir}")
         step_start = log_step("Document Clustering & Summary", step_start)
     else:
         print("Skipping clustering: hdbscan not installed or no filtered nouns found.")
