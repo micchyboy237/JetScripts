@@ -155,8 +155,8 @@ if __name__ == "__main__":
     filtered_nouns_similarity = find_similar_words_accurate(
         input_words=filtered_nouns,
         base_words=[o["ngram"] for o in ngrams_count],
-        top_n=5,
-        threshold=0.4,
+        top_n=None,
+        threshold=0.65,
         model_name=EMBED_MODEL_LG,
     )
     save_file(filtered_nouns_similarity, f"{output_dir}/filtered_nouns_similarity.json")
