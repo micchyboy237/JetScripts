@@ -99,7 +99,7 @@ def run_comparison(model_alias: str):
         print(f"\n🔍 Target: '{target}'")
         print("-" * 40)
         # Show top 5 matches
-        for i, (word, score) in enumerate(scores[:5]):
+        for i, (word, score) in enumerate(scores):
             print(f"  {i + 1}. {word:<15} : {score:.4f}")
 
 
