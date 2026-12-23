@@ -2,6 +2,7 @@ import os
 import shutil
 import time
 from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
 
@@ -18,10 +19,14 @@ from jet.adapters.llama_cpp.classifiers.person_noun_extractor import (
 from jet.adapters.llama_cpp.config import EMBED_MODEL_LG
 from jet.adapters.llama_cpp.similarity_utils import find_similar_words_accurate
 from jet.adapters.turftopic.missav import get_missav_video_records_by_code
+
+# from jet.adapters.turftopic.vectorizers.entity_free import EntityFreeVectorizer
 from jet.file.utils import save_file
 from jet.wordnet.keywords.helpers import preprocess_texts
 from jet.wordnet.n_grams import count_ngrams_with_texts
 from jet.wordnet.word_cooccurrence import find_cooccurring_words
+
+OUTPUT_DIR = Path(__file__).parent / "generated" / Path(__file__).stem
 
 
 def log_step(step_name: str, start_time: float) -> float:
@@ -56,19 +61,35 @@ def build_document_noun_matrix(
     return matrix
 
 
+def parse_args():
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Smart Hierarchical Topic Modeling Example"
+    )
+    parser.add_argument(
+        "code",
+        nargs="?",
+        default="gigl",
+        type=str,
+        help="Code for fetching missav videos data",
+    )
+
+    return parser.parse_args()
+
+
 if __name__ == "__main__":
+    args = parse_args()
+
+    code = args.code
+
+    output_dir = OUTPUT_DIR / code
+    shutil.rmtree(output_dir, ignore_errors=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
     script_start = time.perf_counter()
     step_start = script_start
 
-    output_dir = os.path.join(
-        os.path.dirname(__file__),
-        "generated",
-        os.path.splitext(os.path.basename(__file__))[0],
-    )
-    shutil.rmtree(output_dir, ignore_errors=True)
-    os.makedirs(output_dir, exist_ok=True)
-
-    code = "juc"
     print(f"Fetching records for code '{code}'...")
     records = get_missav_video_records_by_code(code=[code])
     texts = [f"{v.title}\n{v.details}" for v in records]
@@ -99,6 +120,27 @@ if __name__ == "__main__":
     save_file(word_cooccurrences, f"{output_dir}/word_cooccurrences.json")
     step_start = log_step("Co-occurrence", step_start)
 
+    # print("Using vectorizer")
+    # vectorizer = EntityFreeVectorizer(
+    #     nlp="en_core_web_sm", min_df=5, include_pos={"NOUN"}
+    # )
+    # print("Generate joined tokens per doc")
+    # print("Tokenizing & computing co-occurring words...")
+    # vectorized_texts = [
+    #     " ".join(vectorizer.flexible_tokenize(doc))
+    #     for doc in tqdm(texts, desc="Vectorizing texts", unit="doc")
+    # ]
+    # print("Finding cooccurring ngrams on vectorized texts...")
+    # vectorized_results = find_cooccurring_words(
+    #     vectorized_texts,
+    #     min_docs=8,
+    #     ngram_range=(1, 1),
+    #     max_cooccurrence_size=3,
+    #     track_document_ids=True,
+    # )
+    # save_file(vectorized_results, f"{output_dir}/vectorized_results.json")
+    # step_start = log_step("Tokenize & vectorized co-occurrence", step_start)
+
     print("Extracting person relevant nouns...")
     limit = 50
     high_occurring_words = [o["ngram"] for o in ngrams_count[:limit]]
@@ -121,14 +163,6 @@ if __name__ == "__main__":
         f"Filtered {len(person_relevant_nouns_result.relevant_nouns)} nouns down to {len(filtered_nouns)} non-'other' nouns."
     )
     print(f"Identified {len(other_nouns)} 'other' category nouns for isolation.")
-
-    filtered_n_grams_data = {
-        "filtered_nouns": filtered_nouns,
-        "original_count": len(person_relevant_nouns_result.relevant_nouns),
-        "filtered_count": len(filtered_nouns),
-    }
-    save_file(filtered_n_grams_data, f"{output_dir}/filtered_n_grams.json")
-    step_start = log_step("Save filtered n-grams", step_start)
 
     print("Computing filtered word co-occurrences...")
     filtered_cooccurrences = []
@@ -161,6 +195,25 @@ if __name__ == "__main__":
     )
     save_file(filtered_nouns_similarity, f"{output_dir}/filtered_nouns_similarity.json")
     step_start = log_step("Filtered nouns similarity", step_start)
+
+    # --- NEW CODE START ---
+    print("Expanding filtered_nouns with similar words...")
+    similar_words_set = set()
+    for result_item in filtered_nouns_similarity:
+        for similar_word_obj in result_item.get("similar_words", []):
+            similar_words_set.add(similar_word_obj["word"])
+
+    # Combine original filtered nouns with new similar words
+    # Using a set to ensure uniqueness, then converting back to list
+    expanded_filtered_nouns = list(set(filtered_nouns) | similar_words_set)
+    save_file(expanded_filtered_nouns, f"{output_dir}/expanded_filtered_nouns.json")
+    print(
+        f"Expanded filtered_nouns from {len(filtered_nouns)} to {len(expanded_filtered_nouns)} words."
+    )
+
+    # Update the variable used in subsequent steps
+    filtered_nouns = expanded_filtered_nouns
+    # --- NEW CODE END ---
 
     print("Consolidating filtered documents by noun...")
     noun_to_documents = defaultdict(list)
