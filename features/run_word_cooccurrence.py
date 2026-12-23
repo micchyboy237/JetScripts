@@ -17,10 +17,8 @@ from jet.adapters.llama_cpp.classifiers.person_noun_extractor import (
     extract_person_relevant_nouns,
 )
 from jet.adapters.llama_cpp.config import EMBED_MODEL_LG
-from jet.adapters.llama_cpp.similarity_utils import find_similar_words_accurate
+from jet.adapters.llama_cpp.similarity_utils import find_similar_texts_accurate
 from jet.adapters.turftopic.missav import get_missav_video_records_by_code
-
-# from jet.adapters.turftopic.vectorizers.entity_free import EntityFreeVectorizer
 from jet.file.utils import save_file
 from jet.wordnet.keywords.helpers import preprocess_texts
 from jet.wordnet.n_grams import count_ngrams_with_texts
@@ -39,22 +37,15 @@ def build_document_noun_matrix(
     preprocessed_texts: list[str], filtered_nouns: list[str]
 ) -> np.ndarray:
     """Build a binary matrix where rows are docs and columns are filtered nouns.
-
     Uses token-based matching on preprocessed texts to ensure consistency
     with how filtered_nouns were extracted.
     """
     n_docs = len(preprocessed_texts)
     n_nouns = len(filtered_nouns)
     matrix = np.zeros((n_docs, n_nouns), dtype=int)
-
-    # Create a set for O(1) lookups
     noun_set = set(n.lower() for n in filtered_nouns)
-
     for i, text in enumerate(preprocessed_texts):
-        # Split preprocessed text into tokens (it's already cleaned/lowercased)
-        # Note: preprocessed_texts from helpers.py are space-separated strings of valid POS tags
         tokens = set(text.split())
-
         for j, noun in enumerate(filtered_nouns):
             if noun.lower() in tokens:
                 matrix[i, j] = 1
@@ -74,7 +65,6 @@ def parse_args():
         type=str,
         help="Code for fetching missav videos data",
     )
-
     return parser.parse_args()
 
 
@@ -150,7 +140,6 @@ if __name__ == "__main__":
         )
         if has_filtered_noun:
             filtered_cooccurrences.append(item)
-
     filtered_cooccurrence_data = {
         "filtered_cooccurrences": filtered_cooccurrences,
         "metadata": {
@@ -164,9 +153,9 @@ if __name__ == "__main__":
     step_start = log_step("Save filtered word co-occurrence", step_start)
 
     print("Finding similar words for filtered nouns...")
-    filtered_nouns_similarity = find_similar_words_accurate(
-        input_words=filtered_nouns,
-        base_words=[o["ngram"] for o in ngrams_count],
+    filtered_nouns_similarity = find_similar_texts_accurate(
+        input_texts=filtered_nouns,
+        base_texts=[o["ngram"] for o in ngrams_count],
         top_n=None,
         threshold=0.65,
         model_name=EMBED_MODEL_LG,
@@ -174,52 +163,38 @@ if __name__ == "__main__":
     save_file(filtered_nouns_similarity, f"{output_dir}/filtered_nouns_similarity.json")
     step_start = log_step("Filtered nouns similarity", step_start)
 
-    print("Expanding filtered_nouns with similar words...")
-    similar_words_set = set()
+    print("Expanding filtered_nouns with similar texts...")
+    similar_texts_set = set()
     for result_item in filtered_nouns_similarity:
-        for similar_word_obj in result_item.get("similar_words", []):
-            similar_words_set.add(similar_word_obj["word"])
+        for similar_text_obj in result_item.get("similar_texts", []):
+            similar_texts_set.add(similar_text_obj["text"])
+    all_expanded_nouns_list = list(set(filtered_nouns) | similar_texts_set)
 
-    # Combine original filtered nouns with similar words
-    all_expanded_nouns_list = list(set(filtered_nouns) | similar_words_set)
-
-    # Calculate count and percentage for each expanded noun against preprocessed_texts
     print("Calculating document frequency for expanded nouns...")
     total_docs = len(preprocessed_texts)
     expanded_nouns_dict = {}
-
-    # Create a set for faster lookup during iteration
     expanded_nouns_set = set(n.lower() for n in all_expanded_nouns_list)
-
-    # Initialize counts
     noun_counts = {noun: 0 for noun in all_expanded_nouns_list}
-
     for p_text in preprocessed_texts:
-        # Split text into tokens (consistent with how filtered_nouns were matched later)
         tokens = set(p_text.split())
         for noun in all_expanded_nouns_list:
             if noun.lower() in tokens:
                 noun_counts[noun] += 1
 
-    # Build the final dictionary with count and percentage
     expanded_nouns_dict = {}
     for noun in all_expanded_nouns_list:
         count = noun_counts[noun]
         percentage = round((count / total_docs) * 100, 2) if total_docs > 0 else 0.0
         expanded_nouns_dict[noun] = {"count": count, "percentage": percentage}
 
-    # Sort by count descending, then by noun alphabetically for consistency
     sorted_nouns = sorted(
         expanded_nouns_dict.items(), key=lambda item: (-item[1]["count"], item[0])
     )
     sorted_expanded_nouns_dict = dict(sorted_nouns)
-
     save_file(sorted_expanded_nouns_dict, f"{output_dir}/expanded_filtered_nouns.json")
     print(
         f"Expanded filtered_nouns from {len(filtered_nouns)} to {len(all_expanded_nouns_list)} words."
     )
-
-    # Use the list of keys for subsequent steps that expect a list of nouns
     filtered_nouns = list(sorted_expanded_nouns_dict.keys())
 
     print("Consolidating filtered documents by noun...")
@@ -242,16 +217,56 @@ if __name__ == "__main__":
             for noun in found_nouns_in_doc:
                 noun_to_documents[noun].append(doc_info)
 
-    # Sort nouns by the number of documents they appear in (descending)
     sorted_nouns = sorted(
         noun_to_documents.items(), key=lambda item: len(item[1]), reverse=True
     )
-
-    # Create an ordered dictionary to maintain this sorting in the JSON output
     consolidated_documents = dict(sorted_nouns)
-
     save_file(consolidated_documents, f"{output_dir}/filtered_documents.json")
     step_start = log_step("Save consolidated filtered documents", step_start)
+
+    # --- NEW STEP START ---
+    print("Preprocessing titles and details separately for similarity analysis...")
+    titles = [v.title if v.title else "" for v in records]
+    details = [v.details if v.details else "" for v in records]
+
+    # Preprocess titles and details. Using ["NOUN"] as per previous preprocessing,
+    # but adjust if needed. The prompt implies separate preprocessing.
+    preprocessed_titles = preprocess_texts(titles, ["NOUN"])
+    preprocessed_details = preprocess_texts(details, ["NOUN"])
+
+    save_file(preprocessed_titles, f"{output_dir}/preprocessed_titles.json")
+    save_file(preprocessed_details, f"{output_dir}/preprocessed_details.json")
+
+    print("Finding similar titles for filtered nouns...")
+    # Call 1: filtered_nouns as input_texts, preprocessed_titles as base_texts
+    filtered_nouns_vs_titles_similarity = find_similar_texts_accurate(
+        input_texts=filtered_nouns,
+        base_texts=preprocessed_titles,
+        top_n=None,
+        threshold=0.65,
+        model_name=EMBED_MODEL_LG,
+    )
+    save_file(
+        filtered_nouns_vs_titles_similarity,
+        f"{output_dir}/filtered_nouns_vs_titles_similarity.json",
+    )
+
+    print("Finding similar details for filtered nouns...")
+    # Call 2: filtered_nouns as input_texts, preprocessed_details as base_texts
+    filtered_nouns_vs_details_similarity = find_similar_texts_accurate(
+        input_texts=filtered_nouns,
+        base_texts=preprocessed_details,
+        top_n=None,
+        threshold=0.65,
+        model_name=EMBED_MODEL_LG,
+    )
+    save_file(
+        filtered_nouns_vs_details_similarity,
+        f"{output_dir}/filtered_nouns_vs_details_similarity.json",
+    )
+
+    step_start = log_step("Preprocess titles/details & Similarity Analysis", step_start)
+    # --- NEW STEP END ---
 
     print("Isolating documents with 'other' category nouns...")
     other_noun_docs = []
@@ -341,6 +356,7 @@ if __name__ == "__main__":
                     )
                     shared = {n for n, _ in sorted_nouns[:3]}
                 shared_nouns = list(shared)
+
                 dominant_nouns = list(
                     dict(
                         sorted(
