@@ -243,8 +243,12 @@ if __name__ == "__main__":
     step_start = log_step("Preprocess titles/details & Similarity Analysis", step_start)
 
     print("Building document-noun score mappings from similarity results...")
-    # Map: doc_index -> {noun: max_score}
+    # Map: doc_index -> {noun: max_weighted_score}
     doc_noun_scores = defaultdict(dict)
+
+    # Weights for scoring
+    TITLE_WEIGHT = 0.7
+    DETAILS_WEIGHT = 0.3
 
     # Process Title Similarities
     # The result structure is: [{"input_text": noun, "similar_texts": [{"text": preprocessed_title, "score": float, "index": int}]}]
@@ -252,25 +256,56 @@ if __name__ == "__main__":
         noun = item["input_text"]
         for sim in item["similar_texts"]:
             doc_idx = sim["index"]
-            score = sim["score"]
-            # Keep the highest score if the noun matches the same document via multiple paths or if it's already there
-            if (
-                noun not in doc_noun_scores[doc_idx]
-                or score > doc_noun_scores[doc_idx][noun]
-            ):
-                doc_noun_scores[doc_idx][noun] = score
+            title_score = sim["score"]
 
-    # Process Detail Similarities
+            # Get existing detail score if available, else 0
+            current_detail_score = 0
+            if noun in doc_noun_scores[doc_idx]:
+                # We store weighted scores, so we need to reverse engineer or store separately.
+                # To keep it simple, let's store raw scores in a temporary structure or just accumulate.
+                # Better approach: Store raw scores in separate dicts then combine.
+                pass
+
+    # Let's refactor to store raw scores first for cleaner weighting
+    doc_title_scores = defaultdict(dict)  # doc_idx -> {noun: score}
+    doc_detail_scores = defaultdict(dict)  # doc_idx -> {noun: score}
+
+    for item in filtered_nouns_vs_titles_similarity:
+        noun = item["input_text"]
+        for sim in item["similar_texts"]:
+            doc_idx = sim["index"]
+            score = sim["score"]
+            if (
+                noun not in doc_title_scores[doc_idx]
+                or score > doc_title_scores[doc_idx][noun]
+            ):
+                doc_title_scores[doc_idx][noun] = score
+
     for item in filtered_nouns_vs_details_similarity:
         noun = item["input_text"]
         for sim in item["similar_texts"]:
             doc_idx = sim["index"]
             score = sim["score"]
             if (
-                noun not in doc_noun_scores[doc_idx]
-                or score > doc_noun_scores[doc_idx][noun]
+                noun not in doc_detail_scores[doc_idx]
+                or score > doc_detail_scores[doc_idx][noun]
             ):
-                doc_noun_scores[doc_idx][noun] = score
+                doc_detail_scores[doc_idx][noun] = score
+
+    # Combine scores with weights
+    all_doc_indices = set(
+        list(doc_title_scores.keys()) + list(doc_detail_scores.keys())
+    )
+    for doc_idx in all_doc_indices:
+        title_nouns = doc_title_scores.get(doc_idx, {})
+        detail_nouns = doc_detail_scores.get(doc_idx, {})
+        all_nouns = set(list(title_nouns.keys()) + list(detail_nouns.keys()))
+
+        for noun in all_nouns:
+            t_score = title_nouns.get(noun, 0.0)
+            d_score = detail_nouns.get(noun, 0.0)
+            weighted_score = (t_score * TITLE_WEIGHT) + (d_score * DETAILS_WEIGHT)
+            doc_noun_scores[doc_idx][noun] = weighted_score
 
     print("Consolidating filtered documents by top-scoring noun...")
     consolidated_documents = {}
@@ -295,6 +330,9 @@ if __name__ == "__main__":
             "title": records[doc_idx].title
             if hasattr(records[doc_idx], "title")
             else f"Doc {doc_idx}",
+            "details": records[doc_idx].details
+            if hasattr(records[doc_idx], "details")
+            else "",
             "full_text": texts[doc_idx],
             "preprocessed_text": preprocessed_texts[doc_idx],
             "matched_nouns": sorted_matched_nouns,  # Dict of {noun: score}
