@@ -80,13 +80,10 @@ def parse_args():
 
 if __name__ == "__main__":
     args = parse_args()
-
     code = args.code
-
     output_dir = OUTPUT_DIR / code
     shutil.rmtree(output_dir, ignore_errors=True)
     output_dir.mkdir(parents=True, exist_ok=True)
-
     script_start = time.perf_counter()
     step_start = script_start
 
@@ -121,27 +118,6 @@ if __name__ == "__main__":
     )
     save_file(word_cooccurrences, f"{output_dir}/word_cooccurrences.json")
     step_start = log_step("Co-occurrence", step_start)
-
-    # print("Using vectorizer")
-    # vectorizer = EntityFreeVectorizer(
-    #     nlp="en_core_web_sm", min_df=5, include_pos={"NOUN"}
-    # )
-    # print("Generate joined tokens per doc")
-    # print("Tokenizing & computing co-occurring words...")
-    # vectorized_texts = [
-    #     " ".join(vectorizer.flexible_tokenize(doc))
-    #     for doc in tqdm(texts, desc="Vectorizing texts", unit="doc")
-    # ]
-    # print("Finding cooccurring ngrams on vectorized texts...")
-    # vectorized_results = find_cooccurring_words(
-    #     vectorized_texts,
-    #     min_docs=8,
-    #     ngram_range=(1, 1),
-    #     max_cooccurrence_size=3,
-    #     track_document_ids=True,
-    # )
-    # save_file(vectorized_results, f"{output_dir}/vectorized_results.json")
-    # step_start = log_step("Tokenize & vectorized co-occurrence", step_start)
 
     print("Extracting person relevant nouns...")
     limit = 50
@@ -198,28 +174,56 @@ if __name__ == "__main__":
     save_file(filtered_nouns_similarity, f"{output_dir}/filtered_nouns_similarity.json")
     step_start = log_step("Filtered nouns similarity", step_start)
 
-    # --- NEW CODE START ---
     print("Expanding filtered_nouns with similar words...")
     similar_words_set = set()
     for result_item in filtered_nouns_similarity:
         for similar_word_obj in result_item.get("similar_words", []):
             similar_words_set.add(similar_word_obj["word"])
 
-    # Combine original filtered nouns with new similar words
-    # Using a set to ensure uniqueness, then converting back to list
-    expanded_filtered_nouns = list(set(filtered_nouns) | similar_words_set)
-    save_file(expanded_filtered_nouns, f"{output_dir}/expanded_filtered_nouns.json")
+    # Combine original filtered nouns with similar words
+    all_expanded_nouns_list = list(set(filtered_nouns) | similar_words_set)
+
+    # Calculate count and percentage for each expanded noun against preprocessed_texts
+    print("Calculating document frequency for expanded nouns...")
+    total_docs = len(preprocessed_texts)
+    expanded_nouns_dict = {}
+
+    # Create a set for faster lookup during iteration
+    expanded_nouns_set = set(n.lower() for n in all_expanded_nouns_list)
+
+    # Initialize counts
+    noun_counts = {noun: 0 for noun in all_expanded_nouns_list}
+
+    for p_text in preprocessed_texts:
+        # Split text into tokens (consistent with how filtered_nouns were matched later)
+        tokens = set(p_text.split())
+        for noun in all_expanded_nouns_list:
+            if noun.lower() in tokens:
+                noun_counts[noun] += 1
+
+    # Build the final dictionary with count and percentage
+    expanded_nouns_dict = {}
+    for noun in all_expanded_nouns_list:
+        count = noun_counts[noun]
+        percentage = round((count / total_docs) * 100, 2) if total_docs > 0 else 0.0
+        expanded_nouns_dict[noun] = {"count": count, "percentage": percentage}
+
+    # Sort by count descending, then by noun alphabetically for consistency
+    sorted_nouns = sorted(
+        expanded_nouns_dict.items(), key=lambda item: (-item[1]["count"], item[0])
+    )
+    sorted_expanded_nouns_dict = dict(sorted_nouns)
+
+    save_file(sorted_expanded_nouns_dict, f"{output_dir}/expanded_filtered_nouns.json")
     print(
-        f"Expanded filtered_nouns from {len(filtered_nouns)} to {len(expanded_filtered_nouns)} words."
+        f"Expanded filtered_nouns from {len(filtered_nouns)} to {len(all_expanded_nouns_list)} words."
     )
 
-    # Update the variable used in subsequent steps
-    filtered_nouns = expanded_filtered_nouns
-    # --- NEW CODE END ---
+    # Use the list of keys for subsequent steps that expect a list of nouns
+    filtered_nouns = list(sorted_expanded_nouns_dict.keys())
 
     print("Consolidating filtered documents by noun...")
     noun_to_documents = defaultdict(list)
-    # Use preprocessed_texts for consistent matching
     for i, p_text in enumerate(preprocessed_texts):
         p_tokens = set(p_text.split())
         found_nouns_in_doc = [
@@ -265,14 +269,11 @@ if __name__ == "__main__":
 
     if hdbscan and filtered_nouns:
         print("Clustering documents based on shared filtered nouns using HDBSCAN...")
-        # Pass preprocessed_texts here
         doc_noun_matrix = build_document_noun_matrix(preprocessed_texts, filtered_nouns)
-
         clusterer = hdbscan.HDBSCAN(
             min_cluster_size=3, metric="jaccard", cluster_selection_epsilon=0.1
         )
         cluster_labels = clusterer.fit_predict(doc_noun_matrix)
-
         label_to_indices = defaultdict(list)
         noise_indices = []
         for i, label in enumerate(cluster_labels):
@@ -327,13 +328,11 @@ if __name__ == "__main__":
                 shared = set(cluster_docs[0]["doc_nouns"])
                 for doc in cluster_docs[1:]:
                     shared.intersection_update(doc["doc_nouns"])
-
                 if not shared and cluster_noun_counts:
                     sorted_nouns = sorted(
                         cluster_noun_counts.items(), key=lambda x: x[1], reverse=True
                     )
                     shared = {n for n, _ in sorted_nouns[:3]}
-
                 shared_nouns = list(shared)
                 dominant_nouns = list(
                     dict(
@@ -376,7 +375,6 @@ if __name__ == "__main__":
 
         clusters_dir = os.path.join(output_dir, "document_clusters")
         os.makedirs(clusters_dir, exist_ok=True)
-
         sorted_clusters = sorted(
             cluster_details.items(), key=lambda x: x[1]["size"], reverse=True
         )
