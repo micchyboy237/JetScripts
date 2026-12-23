@@ -328,6 +328,7 @@ if __name__ == "__main__":
         doc_info = {
             "index": doc_idx,
             "video_id": records[doc_idx].video_id,
+            "genres": records[doc_idx].genres,
             "title": records[doc_idx].title
             if hasattr(records[doc_idx], "title")
             else f"Doc {doc_idx}",
