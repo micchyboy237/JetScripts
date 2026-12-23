@@ -93,11 +93,13 @@ if __name__ == "__main__":
     print(f"Fetching records for code '{code}'...")
     records = get_missav_video_records_by_code(code=[code])
     texts = [f"{v.title}\n{v.details}" for v in records]
+    save_file(texts, f"{output_dir}/texts.json")
     print(f"Fetched {len(texts)} documents.")
     step_start = log_step("Fetch records", step_start)
 
     print("Preprocessing texts...")
     preprocessed_texts = preprocess_texts(texts, ["NOUN"])
+    save_file(preprocessed_texts, f"{output_dir}/preprocessed_texts.json")
     step_start = log_step("Preprocess", step_start)
 
     print("Counting ngrams doc occurrences on preprocessed texts...")
