@@ -197,40 +197,12 @@ if __name__ == "__main__":
     )
     filtered_nouns = list(sorted_expanded_nouns_dict.keys())
 
-    print("Consolidating filtered documents by noun...")
-    noun_to_documents = defaultdict(list)
-    for i, p_text in enumerate(preprocessed_texts):
-        p_tokens = set(p_text.split())
-        found_nouns_in_doc = [
-            noun for noun in filtered_nouns if noun.lower() in p_tokens
-        ]
-        if found_nouns_in_doc:
-            doc_info = {
-                "index": i,
-                "title": records[i].title
-                if hasattr(records[i], "title")
-                else f"Doc {i}",
-                "full_text": texts[i],
-                "preprocessed_text": preprocessed_texts[i],
-                "matched_nouns": found_nouns_in_doc,
-            }
-            for noun in found_nouns_in_doc:
-                noun_to_documents[noun].append(doc_info)
-
-    sorted_nouns = sorted(
-        noun_to_documents.items(), key=lambda item: len(item[1]), reverse=True
-    )
-    consolidated_documents = dict(sorted_nouns)
-    save_file(consolidated_documents, f"{output_dir}/filtered_documents.json")
-    step_start = log_step("Save consolidated filtered documents", step_start)
-
-    # --- NEW STEP START ---
+    # --- NEW STEP START: Preprocess Titles/Details & Similarity ---
     print("Preprocessing titles and details separately for similarity analysis...")
+    # Ensure None values are replaced with empty strings to prevent AttributeError in preprocess_texts
     titles = [v.title if v.title else "" for v in records]
     details = [v.details if v.details else "" for v in records]
 
-    # Preprocess titles and details. Using ["NOUN"] as per previous preprocessing,
-    # but adjust if needed. The prompt implies separate preprocessing.
     preprocessed_titles = preprocess_texts(titles, ["NOUN"])
     preprocessed_details = preprocess_texts(details, ["NOUN"])
 
@@ -266,6 +238,81 @@ if __name__ == "__main__":
     )
 
     step_start = log_step("Preprocess titles/details & Similarity Analysis", step_start)
+
+    print("Building document-noun score mappings from similarity results...")
+    # Map: doc_index -> {noun: max_score}
+    doc_noun_scores = defaultdict(dict)
+
+    # Process Title Similarities
+    # The result structure is: [{"input_text": noun, "similar_texts": [{"text": preprocessed_title, "score": float, "index": int}]}]
+    for item in filtered_nouns_vs_titles_similarity:
+        noun = item["input_text"]
+        for sim in item["similar_texts"]:
+            doc_idx = sim["index"]
+            score = sim["score"]
+            # Keep the highest score if the noun matches the same document via multiple paths or if it's already there
+            if (
+                noun not in doc_noun_scores[doc_idx]
+                or score > doc_noun_scores[doc_idx][noun]
+            ):
+                doc_noun_scores[doc_idx][noun] = score
+
+    # Process Detail Similarities
+    for item in filtered_nouns_vs_details_similarity:
+        noun = item["input_text"]
+        for sim in item["similar_texts"]:
+            doc_idx = sim["index"]
+            score = sim["score"]
+            if (
+                noun not in doc_noun_scores[doc_idx]
+                or score > doc_noun_scores[doc_idx][noun]
+            ):
+                doc_noun_scores[doc_idx][noun] = score
+
+    print("Consolidating filtered documents by noun with scores...")
+    consolidated_documents = {}
+
+    # Iterate through all documents that have at least one matching noun
+    for doc_idx, noun_scores in doc_noun_scores.items():
+        if not noun_scores:
+            continue
+
+        # Sort matched nouns by score descending
+        sorted_matched_nouns = dict(
+            sorted(noun_scores.items(), key=lambda item: item[1], reverse=True)
+        )
+
+        doc_info = {
+            "index": doc_idx,
+            "title": records[doc_idx].title
+            if hasattr(records[doc_idx], "title")
+            else f"Doc {doc_idx}",
+            "full_text": texts[doc_idx],
+            "preprocessed_text": preprocessed_texts[doc_idx],
+            "matched_nouns": sorted_matched_nouns,  # Dict of {noun: score}
+        }
+
+        # Add to consolidated structure.
+        # To maintain the "grouped by noun" feel but prevent sharing indices,
+        # we can still group them, but each document entry is unique.
+        for noun in sorted_matched_nouns.keys():
+            if noun not in consolidated_documents:
+                consolidated_documents[noun] = []
+
+            # We add the full doc info for each noun it matches.
+            consolidated_documents[noun].append(doc_info)
+
+    # Sort the nouns by the number of documents they appear in (descending)
+    sorted_consolidated = dict(
+        sorted(
+            consolidated_documents.items(), key=lambda item: len(item[1]), reverse=True
+        )
+    )
+
+    save_file(sorted_consolidated, f"{output_dir}/filtered_documents.json")
+    step_start = log_step(
+        "Save consolidated filtered documents with scores", step_start
+    )
     # --- NEW STEP END ---
 
     print("Isolating documents with 'other' category nouns...")
