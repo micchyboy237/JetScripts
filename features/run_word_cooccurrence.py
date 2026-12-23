@@ -201,7 +201,6 @@ if __name__ == "__main__":
     )
     filtered_nouns = list(sorted_expanded_nouns_dict.keys())
 
-    # --- NEW STEP START: Preprocess Titles/Details & Similarity ---
     print("Preprocessing titles and details separately for similarity analysis...")
     # Ensure None values are replaced with empty strings to prevent AttributeError in preprocess_texts
     titles = [v.title if v.title else "" for v in records]
@@ -273,10 +272,10 @@ if __name__ == "__main__":
             ):
                 doc_noun_scores[doc_idx][noun] = score
 
-    print(
-        "Consolidating filtered documents by top-scoring noun with weighted scores..."
-    )
+    print("Consolidating filtered documents by top-scoring noun...")
     consolidated_documents = {}
+    all_filtered_docs_list = []
+    seen_indices = set()
 
     # Iterate through all documents that have at least one matching noun
     for doc_idx, noun_scores in doc_noun_scores.items():
@@ -301,12 +300,15 @@ if __name__ == "__main__":
             "matched_nouns": sorted_matched_nouns,  # Dict of {noun: score}
         }
 
-        # Initialize the list for the top noun if it doesn't exist
+        # Add to the noun-centric map (only under the top noun)
         if top_noun not in consolidated_documents:
             consolidated_documents[top_noun] = []
-
-        # Add the document ONLY to its top-scoring noun's list
         consolidated_documents[top_noun].append(doc_info)
+
+        # Add to the flat list if not already seen
+        if doc_idx not in seen_indices:
+            all_filtered_docs_list.append(doc_info)
+            seen_indices.add(doc_idx)
 
     # Sort the nouns by the number of documents they appear in (descending)
     sorted_consolidated = dict(
@@ -315,11 +317,15 @@ if __name__ == "__main__":
         )
     )
 
-    save_file(sorted_consolidated, f"{output_dir}/filtered_documents.json")
+    # Save the noun-centric map as filtered_noun_documents_map.json
+    save_file(sorted_consolidated, f"{output_dir}/filtered_noun_documents_map.json")
+
+    # Save the flat list as filtered_documents.json
+    save_file(all_filtered_docs_list, f"{output_dir}/filtered_documents.json")
+
     step_start = log_step(
         "Save consolidated filtered documents with scores", step_start
     )
-    # --- NEW STEP END ---
 
     print("Isolating documents with 'other' category nouns...")
     other_noun_docs = []
