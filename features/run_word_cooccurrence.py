@@ -26,6 +26,10 @@ from jet.wordnet.word_cooccurrence import find_cooccurring_words
 
 OUTPUT_DIR = Path(__file__).parent / "generated" / Path(__file__).stem
 
+# Configuration for weighted scoring
+TITLE_WEIGHT = 0.7
+DETAILS_WEIGHT = 0.3
+
 
 def log_step(step_name: str, start_time: float) -> float:
     now = time.perf_counter()
@@ -269,7 +273,9 @@ if __name__ == "__main__":
             ):
                 doc_noun_scores[doc_idx][noun] = score
 
-    print("Consolidating filtered documents by noun with scores...")
+    print(
+        "Consolidating filtered documents by top-scoring noun with weighted scores..."
+    )
     consolidated_documents = {}
 
     # Iterate through all documents that have at least one matching noun
@@ -282,6 +288,9 @@ if __name__ == "__main__":
             sorted(noun_scores.items(), key=lambda item: item[1], reverse=True)
         )
 
+        # Identify the top-scoring noun to use as the primary key for this document
+        top_noun = next(iter(sorted_matched_nouns))
+
         doc_info = {
             "index": doc_idx,
             "title": records[doc_idx].title
@@ -292,15 +301,12 @@ if __name__ == "__main__":
             "matched_nouns": sorted_matched_nouns,  # Dict of {noun: score}
         }
 
-        # Add to consolidated structure.
-        # To maintain the "grouped by noun" feel but prevent sharing indices,
-        # we can still group them, but each document entry is unique.
-        for noun in sorted_matched_nouns.keys():
-            if noun not in consolidated_documents:
-                consolidated_documents[noun] = []
+        # Initialize the list for the top noun if it doesn't exist
+        if top_noun not in consolidated_documents:
+            consolidated_documents[top_noun] = []
 
-            # We add the full doc info for each noun it matches.
-            consolidated_documents[noun].append(doc_info)
+        # Add the document ONLY to its top-scoring noun's list
+        consolidated_documents[top_noun].append(doc_info)
 
     # Sort the nouns by the number of documents they appear in (descending)
     sorted_consolidated = dict(
