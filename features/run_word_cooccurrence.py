@@ -327,13 +327,13 @@ if __name__ == "__main__":
 
         doc_info = {
             "index": doc_idx,
+            "video_id": records[doc_idx].video_id,
             "title": records[doc_idx].title
             if hasattr(records[doc_idx], "title")
             else f"Doc {doc_idx}",
             "details": records[doc_idx].details
             if hasattr(records[doc_idx], "details")
             else "",
-            "full_text": texts[doc_idx],
             "preprocessed_text": preprocessed_texts[doc_idx],
             "matched_nouns": sorted_matched_nouns,  # Dict of {noun: score}
         }
