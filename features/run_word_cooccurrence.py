@@ -242,7 +242,14 @@ if __name__ == "__main__":
             for noun in found_nouns_in_doc:
                 noun_to_documents[noun].append(doc_info)
 
-    consolidated_documents = {noun: docs for noun, docs in noun_to_documents.items()}
+    # Sort nouns by the number of documents they appear in (descending)
+    sorted_nouns = sorted(
+        noun_to_documents.items(), key=lambda item: len(item[1]), reverse=True
+    )
+
+    # Create an ordered dictionary to maintain this sorting in the JSON output
+    consolidated_documents = dict(sorted_nouns)
+
     save_file(consolidated_documents, f"{output_dir}/filtered_documents.json")
     step_start = log_step("Save consolidated filtered documents", step_start)
 
