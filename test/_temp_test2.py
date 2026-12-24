@@ -1,101 +1,272 @@
-import requests
-from jet.adapters.llama_cpp.config import EMBED_BASE_HOST
+import numpy as np
+import umap  # Required for improved Strategy 1
+from sentence_transformers import SentenceTransformer
+from sklearn.cluster import HDBSCAN, AgglomerativeClustering, KMeans
+from sklearn.metrics.pairwise import cosine_similarity
+from sklearn.preprocessing import normalize
+
+# Sample input data
+data = [
+    {
+        "title": "Machine Learning Basics",
+        "details": "Introduction to supervised learning algorithms including regression and classification",
+    },
+    {
+        "title": "Deep Learning Fundamentals",
+        "details": "Neural networks, backpropagation, and deep architectures for complex pattern recognition",
+    },
+    {
+        "title": "Natural Language Processing",
+        "details": "Text analysis, tokenization, and language models for understanding human language",
+    },
+    {
+        "title": "Computer Vision Applications",
+        "details": "Image recognition, object detection, and convolutional neural networks",
+    },
+    {
+        "title": "Data Preprocessing Techniques",
+        "details": "Cleaning, normalization, and feature engineering for machine learning pipelines",
+    },
+    {
+        "title": "Reinforcement Learning",
+        "details": "Agent-based learning through rewards and penalties in dynamic environments",
+    },
+]
 
 # Configuration
-BASE_URL = EMBED_BASE_HOST
-HEADERS = {"Content-Type": "application/json"}
+TITLE_WEIGHT = 0.7  # Title is more important
+DETAILS_WEIGHT = 0.3
+
+# Load embedding model once to save time
+model = SentenceTransformer("all-MiniLM-L6-v2")
+
+# Generate separate embeddings
+titles = [item["title"] for item in data]
+details = [item.get("details", "") for item in data]
+
+title_embeddings = model.encode(titles)
+details_embeddings = model.encode(details)
+
+# Normalize embeddings to ensure equal scale before weighting
+title_embeddings_norm = normalize(title_embeddings)
+details_embeddings_norm = normalize(details_embeddings)
+
+# Apply weights and concatenate
+weighted_title = title_embeddings_norm * TITLE_WEIGHT
+weighted_details = details_embeddings_norm * DETAILS_WEIGHT
+
+# Combine into single feature matrix
+combined_embeddings = np.hstack([weighted_title, weighted_details])
+
+print("Strategy 1: Weighted Concatenation + UMAP + HDBSCAN (Improved)")
+print("-" * 60)
+
+# Option A: K-Means Clustering
+kmeans = KMeans(n_clusters=2, random_state=42, n_init=10)
+kmeans_labels = kmeans.fit_predict(combined_embeddings)
+
+# Option B: UMAP + HDBSCAN (Fixes the 'noise' issue on small/high-dim data)
+# Reduce dimensions to 2D or 5D to make density more meaningful
+umap_model = umap.UMAP(n_components=2, random_state=42, metric="euclidean")
+embeddings_2d = umap_model.fit_transform(combined_embeddings)
+
+# Now use HDBSCAN on reduced dimensions
+# min_samples=1 allows smaller clusters to form in small datasets
+hdbscan = HDBSCAN(min_cluster_size=2, min_samples=1, metric="euclidean")
+hdbscan_labels = hdbscan.fit_predict(embeddings_2d)
+
+# Display results
+for i, item in enumerate(data):
+    print(
+        f"{item['title']}: KMeans={kmeans_labels[i]}, HDBSCAN(UMAP)={hdbscan_labels[i]}"
+    )
 
 
-def get_embedding(model_alias: str, text: str, prefix: str = "") -> dict:
+print("\nStrategy 2: Multi-View Clustering with View Weights")
+print("-" * 60)
+
+
+class WeightedMultiViewClustering:
     """
-    Helper function to get embeddings from the llama-server.
+    Implements multi-view clustering where each view (title/details)
+    has its own embedding space and learned weights.
     """
-    payload = {
-        "model": model_alias,
-        "input": [f"{prefix}{text}"],  # Prepend required prefix if any
-    }
 
-    try:
-        response = requests.post(
-            f"{BASE_URL}/v1/embeddings", headers=HEADERS, json=payload
+    def __init__(self, n_clusters=2, title_weight=0.7, details_weight=0.3):
+        self.n_clusters = n_clusters
+        self.title_weight = title_weight
+        self.details_weight = details_weight
+        # Reuse global model if available, else load new
+        self.model = model
+
+    def fit_predict(self, data):
+        # Extract texts
+        titles = [item["title"] for item in data]
+        details = [item.get("details", "") for item in data]
+
+        # Generate embeddings for each view
+        title_embeds = self.model.encode(titles)
+        details_embeds = self.model.encode(details)
+
+        # Weighted combination of features directly (more efficient than similarity matrix for clustering)
+        weighted_features = np.hstack(
+            [title_embeds * self.title_weight, details_embeds * self.details_weight]
         )
-        response.raise_for_status()
-        return response.json()
-    except requests.exceptions.RequestException as e:
-        print(f"Error fetching embedding for {model_alias}: {e}")
-        return None
+
+        kmeans = KMeans(n_clusters=self.n_clusters, random_state=42, n_init=10)
+        labels = kmeans.fit_predict(weighted_features)
+
+        return labels
 
 
-def calculate_cosine_similarity(vec1: list[float], vec2: list[float]) -> float:
-    """Calculate cosine similarity between two vectors."""
-    import math
+# Usage
+wmc = WeightedMultiViewClustering(n_clusters=2, title_weight=0.7, details_weight=0.3)
+labels = wmc.fit_predict(data)
 
-    dot_product = sum(a * b for a, b in zip(vec1, vec2))
-    norm1 = math.sqrt(sum(a * a for a in vec1))
-    norm2 = math.sqrt(sum(b * b for b in vec2))
-    if norm1 == 0 or norm2 == 0:
-        return 0.0
-    return dot_product / (norm1 * norm2)
+for i, item in enumerate(data):
+    print(f"{item['title']}: Cluster {labels[i]}")
 
 
-# --- 1. Jina V5 Small: Text Matching (Symmetric STS) ---
-print("\n--- Testing jina-v5:small-matching ---")
-print("Use case: Paraphrase detection, semantic similarity.")
-print("Note: Both inputs must use 'Query: ' prefix.")
+print("\nStrategy 3: Distance-Based Weighted Clustering (Vectorized)")
+print("-" * 60)
 
-text_a = "The cat sat on the mat."
-text_b = "A feline was resting on the rug."
 
-# IMPORTANT: Manually add "Query: " prefix for text-matching tasks
-res_a = get_embedding("jina-v5:small-matching", text_a, prefix="Query: ")
-res_b = get_embedding("jina-v5:small-matching", text_b, prefix="Query: ")
+class WeightedDistanceClustering:
+    """
+    Uses custom weighted distance metric combining title and detail embeddings.
+    Optimized with vectorization instead of loops.
+    """
 
-if res_a and res_b:
-    vec_a = res_a["data"][0]["embedding"]
-    vec_b = res_b["data"][0]["embedding"]
-    similarity = calculate_cosine_similarity(vec_a, vec_b)
-    print(f"Text A: {text_a}")
-    print(f"Text B: {text_b}")
-    print(f"Similarity Score: {similarity:.4f}")
-    print(f"Embedding Dimension: {len(vec_a)}")
+    def __init__(self, title_weight=0.7, details_weight=0.3):
+        self.title_weight = title_weight
+        self.details_weight = details_weight
+        self.model = model
 
-# --- 2. Jina V5 Small: Retrieval (Asymmetric Search) ---
-print("\n--- Testing jina-v5:small-retrieval ---")
-print("Use case: RAG, Search Engines (Query vs Document).")
-print("Note: Query uses 'Query: ', Document uses 'Passage: '.")
+    def fit_predict(self, data, n_clusters=2):
+        titles = [item["title"] for item in data]
+        details = [item.get("details", "") for item in data]
 
-query = "How to optimize GGUF models?"
-document = "To optimize GGUF models, you should use quantization techniques like IQ3_M and ensure proper batching settings in llama.cpp."
+        title_embeds = normalize(self.model.encode(titles))
+        details_embeds = normalize(self.model.encode(details))
 
-# IMPORTANT: Use different prefixes for asymmetric tasks
-res_query = get_embedding("jina-v5:small-retrieval", query, prefix="Query: ")
-res_doc = get_embedding("jina-v5:small-retrieval", document, prefix="Passage: ")
+        # Compute cosine similarity matrices efficiently
+        title_sim = cosine_similarity(title_embeds)
+        details_sim = cosine_similarity(details_embeds)
 
-if res_query and res_doc:
-    vec_q = res_query["data"][0]["embedding"]
-    vec_d = res_doc["data"][0]["embedding"]
-    similarity = calculate_cosine_similarity(vec_q, vec_d)
-    print(f"Query: {query}")
-    print(f"Document: {document[:50]}...")
-    print(f"Relevance Score: {similarity:.4f}")
-    print(f"Embedding Dimension: {len(vec_q)}")
+        # Convert to distances (1 - sim)
+        title_dist = 1 - title_sim
+        details_dist = 1 - details_sim
 
-# --- 3. Jina V5 Nano: Text Matching (Lightweight) ---
-print("\n--- Testing jina-v5:nano-matching ---")
-print("Use case: Fast, low-resource semantic similarity.")
-print("Note: Both inputs must use 'Query: ' prefix.")
+        # Weighted combination of distance matrices
+        combined_dist = (self.title_weight * title_dist) + (
+            self.details_weight * details_dist
+        )
 
-text_c = "Python is a great programming language."
-text_d = "Coding in Python is very enjoyable."
+        # Use agglomerative clustering with precomputed distance matrix
+        agg_clustering = AgglomerativeClustering(
+            n_clusters=n_clusters, metric="precomputed", linkage="average"
+        )
+        labels = agg_clustering.fit_predict(combined_dist)
 
-res_c = get_embedding("jina-v5:nano-matching", text_c, prefix="Query: ")
-res_d = get_embedding("jina-v5:nano-matching", text_d, prefix="Query: ")
+        return labels
 
-if res_c and res_d:
-    vec_c = res_c["data"][0]["embedding"]
-    vec_d = res_d["data"][0]["embedding"]
-    similarity = calculate_cosine_similarity(vec_c, vec_d)
-    print(f"Text C: {text_c}")
-    print(f"Text D: {text_d}")
-    print(f"Similarity Score: {similarity:.4f}")
-    print(f"Embedding Dimension: {len(vec_c)}")
+
+# Usage
+wdc = WeightedDistanceClustering(title_weight=0.7, details_weight=0.3)
+labels = wdc.fit_predict(data, n_clusters=2)
+
+for i, item in enumerate(data):
+    print(f"{item['title']}: Cluster {labels[i]}")
+
+
+print("\nStrategy 4: Learnable Weights with Iterative Optimization")
+print("-" * 60)
+
+
+class AdaptiveWeightedClustering:
+    """
+    Learns optimal weights for title and details embeddings iteratively.
+    """
+
+    def __init__(
+        self, n_clusters=2, initial_title_weight=0.5, learning_rate=0.1, n_iterations=10
+    ):
+        self.n_clusters = n_clusters
+        self.title_weight = initial_title_weight
+        self.details_weight = 1 - initial_title_weight
+        self.learning_rate = learning_rate
+        self.n_iterations = n_iterations
+        self.model = model
+
+    def _compute_cluster_quality(self, embeddings, labels):
+        """Compute silhouette-like score based on intra/inter cluster distances"""
+        unique_labels = np.unique(labels)
+        if len(unique_labels) < 2:
+            return 0
+
+        total_score = 0
+        for label in unique_labels:
+            mask = labels == label
+            cluster_points = embeddings[mask]
+            other_points = embeddings[~mask]
+
+            if len(cluster_points) == 0 or len(other_points) == 0:
+                continue
+
+            # Intra-cluster distance (should be small)
+            centroid = np.mean(cluster_points, axis=0)
+            intra_dist = np.mean(np.linalg.norm(cluster_points - centroid, axis=1))
+
+            # Inter-cluster distance (should be large)
+            other_centroid = np.mean(other_points, axis=0)
+            inter_dist = np.linalg.norm(centroid - other_centroid)
+
+            if intra_dist > 1e-8:
+                total_score += inter_dist / intra_dist
+
+        return total_score
+
+    def fit_predict(self, data):
+        titles = [item["title"] for item in data]
+        details = [item.get("details", "") for item in data]
+
+        title_embeds = normalize(self.model.encode(titles))
+        details_embeds = normalize(self.model.encode(details))
+
+        best_weights = (self.title_weight, self.details_weight)
+        best_score = -np.inf
+        best_labels = None
+
+        # Grid search over weight combinations
+        weight_range = np.arange(0.1, 1.0, 0.1)
+
+        for tw in weight_range:
+            dw = 1 - tw
+
+            # Create weighted embeddings
+            weighted_features = np.hstack([title_embeds * tw, details_embeds * dw])
+
+            # Cluster
+            kmeans = KMeans(n_clusters=self.n_clusters, random_state=42, n_init=10)
+            labels = kmeans.fit_predict(weighted_features)
+
+            # Evaluate quality
+            score = self._compute_cluster_quality(weighted_features, labels)
+
+            if score > best_score:
+                best_score = score
+                best_weights = (tw, dw)
+                best_labels = labels
+
+        print(
+            f"Optimal weights - Title: {best_weights[0]:.2f}, Details: {best_weights[1]:.2f}"
+        )
+        return best_labels
+
+
+# Usage
+awc = AdaptiveWeightedClustering(n_clusters=2)
+labels = awc.fit_predict(data)
+
+for i, item in enumerate(data):
+    print(f"{item['title']}: Cluster {labels[i]}")
