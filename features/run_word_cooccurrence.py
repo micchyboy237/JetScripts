@@ -13,11 +13,17 @@ except ImportError:
         "Warning: hdbscan not installed. Install via 'pip install hdbscan' for clustering."
     )
     hdbscan = None
+import pandas as pd
 from jet.adapters.llama_cpp.classifiers.person_noun_extractor import (
     extract_person_relevant_nouns,
 )
 from jet.adapters.llama_cpp.config import EMBED_MODEL_LG
 from jet.adapters.llama_cpp.similarity_utils import find_similar_texts_accurate
+from jet.adapters.turftopic.chat import LlamaCppAnalyzer
+from jet.adapters.turftopic.embed import LlamaCppEncoder
+from jet.adapters.turftopic.examples.advanced.dynamic_seed_llm_expansion import (
+    generate_dynamic_seeds,
+)
 from jet.adapters.turftopic.missav import get_missav_video_records_by_code
 from jet.file.utils import save_file
 from jet.wordnet.keywords.helpers import preprocess_texts
@@ -25,8 +31,6 @@ from jet.wordnet.n_grams import count_ngrams_with_texts
 from jet.wordnet.word_cooccurrence import find_cooccurring_words
 
 OUTPUT_DIR = Path(__file__).parent / "generated" / Path(__file__).stem
-
-# Configuration for weighted scoring
 TITLE_WEIGHT = 0.7
 DETAILS_WEIGHT = 0.3
 
@@ -54,6 +58,44 @@ def build_document_noun_matrix(
             if noun.lower() in tokens:
                 matrix[i, j] = 1
     return matrix
+
+
+def save_topic_seeds(model, records, output_dir):
+    if model is None:
+        return
+    output_dir.mkdir(parents=True, exist_ok=True)
+    vocab = model.get_vocab()
+    topics_data = []
+    for i, component in enumerate(model.components_):
+        top_indices = component.argsort()[-10:][::-1]
+        words = vocab[top_indices]
+        scores = component[top_indices]
+        for word, score in zip(words, scores):
+            topics_data.append({"topic_id": i, "keyword": word, "score": float(score)})
+    pd.DataFrame(topics_data).to_csv(
+        output_dir / "topic_keywords_with_scores.csv", index=False
+    )
+    dtm = model.document_topic_matrix
+    assigned_topics = dtm.argmax(axis=1)
+    max_scores = dtm.max(axis=1)
+    docs_data = []
+    for i, record in enumerate(records):
+        docs_data.append(
+            {
+                "video_code": getattr(record, "code", i),
+                "title": record.title,
+                "assigned_topic_id": int(assigned_topics[i]),
+                "confidence_score": float(max_scores[i]),
+            }
+        )
+    pd.DataFrame(docs_data).to_csv(output_dir / "video_assignments.csv", index=False)
+    with open(output_dir / "summary.txt", "w") as f:
+        f.write("Final Refined Topics:\n")
+        try:
+            md_table = model.export_topics(top_k=5, format="markdown")
+            f.write(md_table)
+        except Exception as e:
+            f.write(f"Could not export table: {e}")
 
 
 def parse_args():
@@ -144,6 +186,7 @@ if __name__ == "__main__":
         )
         if has_filtered_noun:
             filtered_cooccurrences.append(item)
+
     filtered_cooccurrence_data = {
         "filtered_cooccurrences": filtered_cooccurrences,
         "metadata": {
@@ -172,6 +215,7 @@ if __name__ == "__main__":
     for result_item in filtered_nouns_similarity:
         for similar_text_obj in result_item.get("similar_texts", []):
             similar_texts_set.add(similar_text_obj["text"])
+
     all_expanded_nouns_list = list(set(filtered_nouns) | similar_texts_set)
 
     print("Calculating document frequency for expanded nouns...")
@@ -179,6 +223,7 @@ if __name__ == "__main__":
     expanded_nouns_dict = {}
     expanded_nouns_set = set(n.lower() for n in all_expanded_nouns_list)
     noun_counts = {noun: 0 for noun in all_expanded_nouns_list}
+
     for p_text in preprocessed_texts:
         tokens = set(p_text.split())
         for noun in all_expanded_nouns_list:
@@ -199,21 +244,19 @@ if __name__ == "__main__":
     print(
         f"Expanded filtered_nouns from {len(filtered_nouns)} to {len(all_expanded_nouns_list)} words."
     )
+
+    # Update filtered_nouns to be the sorted keys for consistency in later steps if needed
     filtered_nouns = list(sorted_expanded_nouns_dict.keys())
 
     print("Preprocessing titles and details separately for similarity analysis...")
-    # Ensure None values are replaced with empty strings to prevent AttributeError in preprocess_texts
     titles = [v.title if v.title else "" for v in records]
     details = [v.details if v.details else "" for v in records]
-
     preprocessed_titles = preprocess_texts(titles, ["NOUN"])
     preprocessed_details = preprocess_texts(details, ["NOUN"])
-
     save_file(preprocessed_titles, f"{output_dir}/preprocessed_titles.json")
     save_file(preprocessed_details, f"{output_dir}/preprocessed_details.json")
 
     print("Finding similar titles for filtered nouns...")
-    # Call 1: filtered_nouns as input_texts, preprocessed_titles as base_texts
     filtered_nouns_vs_titles_similarity = find_similar_texts_accurate(
         input_texts=filtered_nouns,
         base_texts=preprocessed_titles,
@@ -227,7 +270,6 @@ if __name__ == "__main__":
     )
 
     print("Finding similar details for filtered nouns...")
-    # Call 2: filtered_nouns as input_texts, preprocessed_details as base_texts
     filtered_nouns_vs_details_similarity = find_similar_texts_accurate(
         input_texts=filtered_nouns,
         base_texts=preprocessed_details,
@@ -239,36 +281,15 @@ if __name__ == "__main__":
         filtered_nouns_vs_details_similarity,
         f"{output_dir}/filtered_nouns_vs_details_similarity.json",
     )
-
     step_start = log_step("Preprocess titles/details & Similarity Analysis", step_start)
 
     print("Building document-noun score mappings from similarity results...")
-    # Map: doc_index -> {noun: max_weighted_score}
     doc_noun_scores = defaultdict(dict)
-
-    # Weights for scoring
     TITLE_WEIGHT = 0.7
     DETAILS_WEIGHT = 0.3
 
-    # Process Title Similarities
-    # The result structure is: [{"input_text": noun, "similar_texts": [{"text": preprocessed_title, "score": float, "index": int}]}]
-    for item in filtered_nouns_vs_titles_similarity:
-        noun = item["input_text"]
-        for sim in item["similar_texts"]:
-            doc_idx = sim["index"]
-            title_score = sim["score"]
-
-            # Get existing detail score if available, else 0
-            current_detail_score = 0
-            if noun in doc_noun_scores[doc_idx]:
-                # We store weighted scores, so we need to reverse engineer or store separately.
-                # To keep it simple, let's store raw scores in a temporary structure or just accumulate.
-                # Better approach: Store raw scores in separate dicts then combine.
-                pass
-
-    # Let's refactor to store raw scores first for cleaner weighting
-    doc_title_scores = defaultdict(dict)  # doc_idx -> {noun: score}
-    doc_detail_scores = defaultdict(dict)  # doc_idx -> {noun: score}
+    doc_title_scores = defaultdict(dict)
+    doc_detail_scores = defaultdict(dict)
 
     for item in filtered_nouns_vs_titles_similarity:
         noun = item["input_text"]
@@ -292,7 +313,6 @@ if __name__ == "__main__":
             ):
                 doc_detail_scores[doc_idx][noun] = score
 
-    # Combine scores with weights
     all_doc_indices = set(
         list(doc_title_scores.keys()) + list(doc_detail_scores.keys())
     )
@@ -300,7 +320,6 @@ if __name__ == "__main__":
         title_nouns = doc_title_scores.get(doc_idx, {})
         detail_nouns = doc_detail_scores.get(doc_idx, {})
         all_nouns = set(list(title_nouns.keys()) + list(detail_nouns.keys()))
-
         for noun in all_nouns:
             t_score = title_nouns.get(noun, 0.0)
             d_score = detail_nouns.get(noun, 0.0)
@@ -311,20 +330,13 @@ if __name__ == "__main__":
     consolidated_documents = {}
     all_filtered_docs_list = []
     seen_indices = set()
-
-    # Iterate through all documents that have at least one matching noun
     for doc_idx, noun_scores in doc_noun_scores.items():
         if not noun_scores:
             continue
-
-        # Sort matched nouns by score descending
         sorted_matched_nouns = dict(
             sorted(noun_scores.items(), key=lambda item: item[1], reverse=True)
         )
-
-        # Identify the top-scoring noun to use as the primary key for this document
         top_noun = next(iter(sorted_matched_nouns))
-
         doc_info = {
             "index": doc_idx,
             "video_id": records[doc_idx].video_id,
@@ -336,32 +348,22 @@ if __name__ == "__main__":
             if hasattr(records[doc_idx], "details")
             else "",
             "preprocessed_text": preprocessed_texts[doc_idx],
-            "matched_nouns": sorted_matched_nouns,  # Dict of {noun: score}
+            "matched_nouns": sorted_matched_nouns,
         }
-
-        # Add to the noun-centric map (only under the top noun)
         if top_noun not in consolidated_documents:
             consolidated_documents[top_noun] = []
         consolidated_documents[top_noun].append(doc_info)
-
-        # Add to the flat list if not already seen
         if doc_idx not in seen_indices:
             all_filtered_docs_list.append(doc_info)
             seen_indices.add(doc_idx)
 
-    # Sort the nouns by the number of documents they appear in (descending)
     sorted_consolidated = dict(
         sorted(
             consolidated_documents.items(), key=lambda item: len(item[1]), reverse=True
         )
     )
-
-    # Save the noun-centric map as filtered_noun_documents_map.json
     save_file(sorted_consolidated, f"{output_dir}/filtered_noun_documents_map.json")
-
-    # Save the flat list as filtered_documents.json
     save_file(all_filtered_docs_list, f"{output_dir}/filtered_documents.json")
-
     step_start = log_step(
         "Save consolidated filtered documents with scores", step_start
     )
@@ -454,7 +456,6 @@ if __name__ == "__main__":
                     )
                     shared = {n for n, _ in sorted_nouns[:3]}
                 shared_nouns = list(shared)
-
                 dominant_nouns = list(
                     dict(
                         sorted(
@@ -522,5 +523,52 @@ if __name__ == "__main__":
         step_start = log_step("Document Clustering & Summary", step_start)
     else:
         print("Skipping clustering: hdbscan not installed or no filtered nouns found.")
+
+    print("Generating topic seeds...")
+    topic_seeds_output_dir = output_dir / "topic_seeds"
+    encoder = LlamaCppEncoder()
+    analyzer = LlamaCppAnalyzer(use_summaries=False)
+
+    # Re-fetch records to ensure consistency if needed, though all_filtered_docs_list is already available
+    # records = get_missav_video_records_by_code(code=[code])
+
+    filtered_corpus = [
+        f"{r['title']}\n{r['details'] or ''}".strip() for r in all_filtered_docs_list
+    ]
+
+    print("Evaluating best initial seed from expanded nouns...")
+    dynamic_seed = "person"  # Default fallback
+
+    if sorted_expanded_nouns_dict:
+        # Take the top 1 most frequent nouns as the seed phrase
+        top_nouns = list(sorted_expanded_nouns_dict.keys())[:1]
+        if top_nouns:
+            dynamic_seed = " ".join(top_nouns)
+            print(f"Dynamic seed selected: '{dynamic_seed}'")
+        else:
+            print("No nouns found in sorted_expanded_nouns_dict, using default.")
+    else:
+        print("sorted_expanded_nouns_dict is empty, using default seed.")
+
+    # Optional: If clustering was successful, we could use the dominant nouns of the largest cluster
+    # if hdbscan and cluster_details:
+    #     largest_cluster_id = max(cluster_details, key=lambda k: cluster_details[k]['size'])
+    #     cluster_dominant_nouns = cluster_details[largest_cluster_id]['dominant_nouns']
+    #     if cluster_dominant_nouns:
+    #         dynamic_seed = " ".join(cluster_dominant_nouns[:3])
+    #         print(f"Using largest cluster dominant nouns as seed: '{dynamic_seed}'")
+
+    final_model = generate_dynamic_seeds(
+        corpus=filtered_corpus,
+        initial_seed=dynamic_seed,
+        encoder=encoder,
+        analyzer=analyzer,
+        n_iterations=2,
+    )
+
+    print("\n--- Final Refined Topics ---")
+    final_model.print_topics()
+    save_topic_seeds(final_model, records, topic_seeds_output_dir)
+    step_start = log_step("Topic Seeds Generated", step_start)
 
     print(f"All steps complete in {time.perf_counter() - script_start:.2f}s.")
