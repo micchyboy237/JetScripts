@@ -1,9 +1,15 @@
+import warnings
+
 import numpy as np
-import umap  # Required for improved Strategy 1
+import umap
 from sentence_transformers import SentenceTransformer
 from sklearn.cluster import HDBSCAN, AgglomerativeClustering, KMeans
 from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.preprocessing import normalize
+
+# Suppress specific warnings for cleaner output
+warnings.filterwarnings("ignore", category=UserWarning, module="umap")
+warnings.filterwarnings("ignore", category=FutureWarning, module="sklearn")
 
 # Sample input data
 data = [
@@ -34,10 +40,10 @@ data = [
 ]
 
 # Configuration
-TITLE_WEIGHT = 0.7  # Title is more important
+TITLE_WEIGHT = 0.7
 DETAILS_WEIGHT = 0.3
 
-# Load embedding model once to save time
+# Load embedding model once
 model = SentenceTransformer("all-MiniLM-L6-v2")
 
 # Generate separate embeddings
@@ -47,96 +53,67 @@ details = [item.get("details", "") for item in data]
 title_embeddings = model.encode(titles)
 details_embeddings = model.encode(details)
 
-# Normalize embeddings to ensure equal scale before weighting
+# Normalize and weight
 title_embeddings_norm = normalize(title_embeddings)
 details_embeddings_norm = normalize(details_embeddings)
 
-# Apply weights and concatenate
 weighted_title = title_embeddings_norm * TITLE_WEIGHT
 weighted_details = details_embeddings_norm * DETAILS_WEIGHT
-
-# Combine into single feature matrix
 combined_embeddings = np.hstack([weighted_title, weighted_details])
 
-print("Strategy 1: Weighted Concatenation + UMAP + HDBSCAN (Improved)")
-print("-" * 60)
+print("Strategy 1: Weighted Concatenation + UMAP + HDBSCAN")
+print("-" * 50)
 
-# Option A: K-Means Clustering
+# K-Means
 kmeans = KMeans(n_clusters=2, random_state=42, n_init=10)
 kmeans_labels = kmeans.fit_predict(combined_embeddings)
 
-# Option B: UMAP + HDBSCAN (Fixes the 'noise' issue on small/high-dim data)
-# Reduce dimensions to 2D or 5D to make density more meaningful
+# UMAP + HDBSCAN
 umap_model = umap.UMAP(n_components=2, random_state=42, metric="euclidean")
 embeddings_2d = umap_model.fit_transform(combined_embeddings)
 
-# Now use HDBSCAN on reduced dimensions
-# min_samples=1 allows smaller clusters to form in small datasets
 hdbscan = HDBSCAN(min_cluster_size=2, min_samples=1, metric="euclidean")
 hdbscan_labels = hdbscan.fit_predict(embeddings_2d)
 
-# Display results
 for i, item in enumerate(data):
-    print(
-        f"{item['title']}: KMeans={kmeans_labels[i]}, HDBSCAN(UMAP)={hdbscan_labels[i]}"
-    )
+    print(f"{item['title']}: KMeans={kmeans_labels[i]}, HDBSCAN={hdbscan_labels[i]}")
 
-
-print("\nStrategy 2: Multi-View Clustering with View Weights")
-print("-" * 60)
+print("\nStrategy 2: Multi-View Clustering")
+print("-" * 50)
 
 
 class WeightedMultiViewClustering:
-    """
-    Implements multi-view clustering where each view (title/details)
-    has its own embedding space and learned weights.
-    """
-
     def __init__(self, n_clusters=2, title_weight=0.7, details_weight=0.3):
         self.n_clusters = n_clusters
         self.title_weight = title_weight
         self.details_weight = details_weight
-        # Reuse global model if available, else load new
         self.model = model
 
     def fit_predict(self, data):
-        # Extract texts
         titles = [item["title"] for item in data]
         details = [item.get("details", "") for item in data]
 
-        # Generate embeddings for each view
         title_embeds = self.model.encode(titles)
         details_embeds = self.model.encode(details)
 
-        # Weighted combination of features directly (more efficient than similarity matrix for clustering)
         weighted_features = np.hstack(
             [title_embeds * self.title_weight, details_embeds * self.details_weight]
         )
 
         kmeans = KMeans(n_clusters=self.n_clusters, random_state=42, n_init=10)
-        labels = kmeans.fit_predict(weighted_features)
-
-        return labels
+        return kmeans.fit_predict(weighted_features)
 
 
-# Usage
 wmc = WeightedMultiViewClustering(n_clusters=2, title_weight=0.7, details_weight=0.3)
 labels = wmc.fit_predict(data)
-
 for i, item in enumerate(data):
     print(f"{item['title']}: Cluster {labels[i]}")
 
-
-print("\nStrategy 3: Distance-Based Weighted Clustering (Vectorized)")
-print("-" * 60)
+print("\nStrategy 3: Distance-Based Weighted Clustering")
+print("-" * 50)
 
 
 class WeightedDistanceClustering:
-    """
-    Uses custom weighted distance metric combining title and detail embeddings.
-    Optimized with vectorization instead of loops.
-    """
-
     def __init__(self, title_weight=0.7, details_weight=0.3):
         self.title_weight = title_weight
         self.details_weight = details_weight
@@ -149,57 +126,34 @@ class WeightedDistanceClustering:
         title_embeds = normalize(self.model.encode(titles))
         details_embeds = normalize(self.model.encode(details))
 
-        # Compute cosine similarity matrices efficiently
-        title_sim = cosine_similarity(title_embeds)
-        details_sim = cosine_similarity(details_embeds)
+        title_dist = 1 - cosine_similarity(title_embeds)
+        details_dist = 1 - cosine_similarity(details_embeds)
 
-        # Convert to distances (1 - sim)
-        title_dist = 1 - title_sim
-        details_dist = 1 - details_sim
-
-        # Weighted combination of distance matrices
         combined_dist = (self.title_weight * title_dist) + (
             self.details_weight * details_dist
         )
 
-        # Use agglomerative clustering with precomputed distance matrix
         agg_clustering = AgglomerativeClustering(
             n_clusters=n_clusters, metric="precomputed", linkage="average"
         )
-        labels = agg_clustering.fit_predict(combined_dist)
-
-        return labels
+        return agg_clustering.fit_predict(combined_dist)
 
 
-# Usage
 wdc = WeightedDistanceClustering(title_weight=0.7, details_weight=0.3)
 labels = wdc.fit_predict(data, n_clusters=2)
-
 for i, item in enumerate(data):
     print(f"{item['title']}: Cluster {labels[i]}")
 
-
-print("\nStrategy 4: Learnable Weights with Iterative Optimization")
-print("-" * 60)
+print("\nStrategy 4: Learnable Weights")
+print("-" * 50)
 
 
 class AdaptiveWeightedClustering:
-    """
-    Learns optimal weights for title and details embeddings iteratively.
-    """
-
-    def __init__(
-        self, n_clusters=2, initial_title_weight=0.5, learning_rate=0.1, n_iterations=10
-    ):
+    def __init__(self, n_clusters=2):
         self.n_clusters = n_clusters
-        self.title_weight = initial_title_weight
-        self.details_weight = 1 - initial_title_weight
-        self.learning_rate = learning_rate
-        self.n_iterations = n_iterations
         self.model = model
 
-    def _compute_cluster_quality(self, embeddings, labels):
-        """Compute silhouette-like score based on intra/inter cluster distances"""
+    def _compute_quality(self, embeddings, labels):
         unique_labels = np.unique(labels)
         if len(unique_labels) < 2:
             return 0
@@ -213,17 +167,12 @@ class AdaptiveWeightedClustering:
             if len(cluster_points) == 0 or len(other_points) == 0:
                 continue
 
-            # Intra-cluster distance (should be small)
             centroid = np.mean(cluster_points, axis=0)
             intra_dist = np.mean(np.linalg.norm(cluster_points - centroid, axis=1))
-
-            # Inter-cluster distance (should be large)
-            other_centroid = np.mean(other_points, axis=0)
-            inter_dist = np.linalg.norm(centroid - other_centroid)
+            inter_dist = np.linalg.norm(centroid - np.mean(other_points, axis=0))
 
             if intra_dist > 1e-8:
                 total_score += inter_dist / intra_dist
-
         return total_score
 
     def fit_predict(self, data):
@@ -233,26 +182,18 @@ class AdaptiveWeightedClustering:
         title_embeds = normalize(self.model.encode(titles))
         details_embeds = normalize(self.model.encode(details))
 
-        best_weights = (self.title_weight, self.details_weight)
+        best_weights = (0.5, 0.5)
         best_score = -np.inf
         best_labels = None
 
-        # Grid search over weight combinations
-        weight_range = np.arange(0.1, 1.0, 0.1)
-
-        for tw in weight_range:
+        for tw in np.arange(0.1, 1.0, 0.1):
             dw = 1 - tw
-
-            # Create weighted embeddings
             weighted_features = np.hstack([title_embeds * tw, details_embeds * dw])
 
-            # Cluster
             kmeans = KMeans(n_clusters=self.n_clusters, random_state=42, n_init=10)
             labels = kmeans.fit_predict(weighted_features)
 
-            # Evaluate quality
-            score = self._compute_cluster_quality(weighted_features, labels)
-
+            score = self._compute_quality(weighted_features, labels)
             if score > best_score:
                 best_score = score
                 best_weights = (tw, dw)
@@ -264,9 +205,7 @@ class AdaptiveWeightedClustering:
         return best_labels
 
 
-# Usage
 awc = AdaptiveWeightedClustering(n_clusters=2)
 labels = awc.fit_predict(data)
-
 for i, item in enumerate(data):
     print(f"{item['title']}: Cluster {labels[i]}")
