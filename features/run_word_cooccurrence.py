@@ -529,9 +529,10 @@ if __name__ == "__main__":
     encoder = LlamaCppEncoder()
     analyzer = LlamaCppAnalyzer(use_summaries=False)
 
-    # Re-fetch records to ensure consistency if needed, though all_filtered_docs_list is already available
-    # records = get_missav_video_records_by_code(code=[code])
-
+    # Reconstruct filtered_records from all_filtered_docs_list using original indices
+    filtered_records = [
+        records[doc_info["index"]] for doc_info in all_filtered_docs_list
+    ]
     filtered_corpus = [
         f"{r['title']}\n{r['details'] or ''}".strip() for r in all_filtered_docs_list
     ]
@@ -568,7 +569,7 @@ if __name__ == "__main__":
 
     print("\n--- Final Refined Topics ---")
     final_model.print_topics()
-    save_topic_seeds(final_model, records, topic_seeds_output_dir)
+    save_topic_seeds(final_model, filtered_records, topic_seeds_output_dir)
     step_start = log_step("Topic Seeds Generated", step_start)
 
     print(f"All steps complete in {time.perf_counter() - script_start:.2f}s.")
