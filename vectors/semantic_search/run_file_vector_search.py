@@ -21,7 +21,7 @@ import shutil
 from pathlib import Path
 from typing import get_args
 
-from jet.adapters.llama_cpp.config import EMBED_MODEL
+from jet.adapters.llama_cpp.config import EMBED_MODEL_LG
 from jet.adapters.llama_cpp.rerank_utils import rerank
 from jet.adapters.llama_cpp.token_utils import get_tokenizer
 from jet.adapters.llama_cpp.types import LLAMACPP_EMBED_KEYS
@@ -54,6 +54,8 @@ SUPPORTED_EXTENSIONS = [
     ".json",
     ".csv",
     ".ipynb",
+    ".js",  # Added
+    ".ts",  # Added
 ]
 
 
@@ -162,7 +164,7 @@ def main(
     directories: list[str],
     extensions: list[str] | None = None,
     use_cache: bool = False,
-    embed_model_name: str = EMBED_MODEL,
+    embed_model_name: str = EMBED_MODEL_LG,
     top_k: int | None = None,
     threshold: float = 0.0,
     chunk_size: int = 400,
@@ -387,7 +389,7 @@ def parse_arguments():
         "-m",
         "--embed-model",
         type=embed_model_type,
-        default=EMBED_MODEL,
+        default=EMBED_MODEL_LG,
         help=f"Embedding model to use ({', '.join(ALLOWED_EMBED_MODELS)})",
     )
     parser.add_argument(
