@@ -345,10 +345,8 @@ def parse_arguments():
     parser.add_argument(
         "directories",
         type=str,
-        nargs="+",
-        default=[
-            "/Users/jethroestrada/Desktop/External_Projects/Jet_Projects/JetScripts/converted_doc_scripts"
-        ],
+        nargs="*",
+        default=None,
         help="Search directories (space-separated)",
     )
     parser.add_argument(
@@ -445,6 +443,10 @@ def parse_arguments():
     directories = (
         args.directories_flag if args.directories_flag is not None else args.directories
     )
+    if not directories:
+        directories = [
+            "/Users/jethroestrada/Desktop/External_Projects/Jet_Projects/JetScripts/converted_doc_scripts"
+        ]
     directories = validate_directories(
         directories,
         base_dir=args.base_dir,
